@@ -121,6 +121,34 @@ def read_order_page(start: date | None, page: int) -> list[dict]:
     return core.storage._request("GET", "label_orders", params=params) or []
 
 
+def read_order_totals(start: date | None) -> tuple[int, int]:
+    """Count every matching order and label, not only the displayed page."""
+    params = {
+        "select": "id,quantity",
+        "order": "id.asc",
+        "limit": "500",
+    }
+    if start is not None:
+        lower, upper = week_bounds_utc(start)
+        params["and"] = f"(created_at.gte.{lower},created_at.lt.{upper})"
+
+    order_count = 0
+    label_count = 0
+    last_id = None
+    while True:
+        if last_id is not None:
+            params["id"] = f"gt.{last_id}"
+        batch = core.storage._request("GET", "label_orders", params=dict(params)) or []
+        if not batch:
+            return order_count, label_count
+        next_id = batch[-1]["id"]
+        if next_id == last_id:
+            raise RuntimeError("Order totals pagination did not advance")
+        order_count += len(batch)
+        label_count += sum(int(order["quantity"]) for order in batch)
+        last_id = next_id
+
+
 def order_page_callback(start: date | None, page: int = 0) -> str:
     return f"admin_week:{start.isoformat() if start else 'all'}:{page}"
 
@@ -184,6 +212,20 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
         raise ApplicationHandlerStop
 
+    # The first page can provide exact totals if it contains all matching rows.
+    # Otherwise count the full period using a separate lightweight read.
+    if page == 0 and len(orders) <= ORDERS_PAGE_SIZE:
+        totals = (len(orders), sum(int(order["quantity"]) for order in orders))
+    else:
+        try:
+            totals = await asyncio.wait_for(
+                core.db(read_order_totals, start),
+                timeout=12,
+            )
+        except Exception:
+            logger.warning("No se pudieron consultar los totales de pedidos.", exc_info=True)
+            totals = None
+
     previous_week = this_week - timedelta(days=7)
     rows = [
         [
@@ -239,8 +281,14 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
         last = first + min(len(orders), ORDERS_PAGE_SIZE) - 1
         result = f"Mostrando pedidos {first}–{last} · Página {page + 1}"
 
+    if totals is None:
+        summary = "Totales no disponibles temporalmente."
+    else:
+        count, labels = totals
+        summary = f"Pedidos totales: <b>{count}</b>\nLabels totales: <b>{labels}</b>"
+
     await query.message.reply_text(
-        f"{heading}\n\n{result}",
+        f"{heading}\n\n{summary}\n\n{result}",
         reply_markup=InlineKeyboardMarkup(rows),
         parse_mode=ParseMode.HTML,
     )
