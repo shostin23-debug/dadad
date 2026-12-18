@@ -1,64 +1,260 @@
 import asyncio
 import hashlib
+import logging
 import os
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import admin_fix as base
 import bot as core
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.error import TelegramError
-from telegram.ext import ContextTypes
+from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, ContextTypes
 
 
-async def delete_history_except_anchor(context, chat_id: int, anchor_id: int) -> None:
-    """Delete every deletable message before the anchor, from newest to oldest."""
-    for high in range(anchor_id - 1, 0, -100):
-        low = max(1, high - 99)
-        message_ids = list(range(low, high + 1))
-        try:
-            await context.bot.delete_messages(chat_id=chat_id, message_ids=message_ids)
-        except TelegramError:
-            for index, message_id in enumerate(reversed(message_ids), start=1):
-                try:
-                    await context.bot.delete_message(chat_id=chat_id, message_id=message_id)
-                except TelegramError:
-                    continue
-                if index % 25 == 0:
-                    await asyncio.sleep(0.1)
-        await asyncio.sleep(0.05)
+# Prevent request URLs and exception traces from exposing the Telegram token.
+class TokenRedactingFormatter(logging.Formatter):
+    def format(self, record):
+        message = super().format(record)
+        return message.replace(core.BOT_TOKEN, "[REDACTED]") if core.BOT_TOKEN else message
+
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+for handler in logging.getLogger().handlers:
+    handler.setFormatter(TokenRedactingFormatter(
+        "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+    ))
+
+logger = logging.getLogger("labels_bot")
+ACTIVE_CLEARS: set[int] = set()
+CLEAR_LIMIT = 100
+CLEAR_TIMEOUT = 8
+ORDERS_PAGE_SIZE = 20
+
+try:
+    ORDER_TZ = ZoneInfo("America/New_York")
+    ORDER_TZ_LABEL = "Nueva York"
+except ZoneInfoNotFoundError:
+    ORDER_TZ = timezone.utc
+    ORDER_TZ_LABEL = "UTC"
+
+
+async def delete_recent_messages(bot, chat_id: int, newest_id: int) -> None:
+    """One bounded batch only; never scan the full conversation."""
+    chat = await bot.get_chat(chat_id)
+    pinned_id = getattr(getattr(chat, "pinned_message", None), "message_id", None)
+    ids = [
+        message_id
+        for message_id in range(max(1, newest_id - CLEAR_LIMIT + 1), newest_id + 1)
+        if message_id != pinned_id
+    ]
+    if ids:
+        await bot.delete_messages(chat_id=chat_id, message_ids=ids)
+
+
+async def run_clear(bot, chat_id: int, newest_id: int) -> None:
+    try:
+        await asyncio.wait_for(
+            delete_recent_messages(bot, chat_id, newest_id),
+            timeout=CLEAR_TIMEOUT,
+        )
+    except (TelegramError, TimeoutError):
+        # Old or inaccessible messages can be rejected by Telegram.
+        # Do not retry individually or block the update queue.
+        logger.info("No se pudieron borrar todos los mensajes recientes.")
+    finally:
+        ACTIVE_CLEARS.discard(chat_id)
 
 
 async def patched_clear_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Clear the visible history while always keeping one message in the chat."""
     chat = update.effective_chat
     message = update.effective_message
     if not chat or not message:
         return
-
     if chat.type != "private":
         await message.reply_text("El comando /clear solamente funciona en el chat privado con el bot.")
         return
 
-    context.user_data.clear()
-
-    # Keep one temporary message so Telegram never sees an empty conversation.
-    anchor = await context.bot.send_message(
-        chat_id=chat.id,
-        text="🧹 Limpiando el historial…",
+    # Open the menu immediately. The cleanup cannot delete newer messages.
+    await core.start(update, context)
+    if chat.id in ACTIVE_CLEARS:
+        return
+    ACTIVE_CLEARS.add(chat.id)
+    context.application.create_task(
+        run_clear(context.bot, chat.id, message.message_id),
+        update=update,
     )
 
-    await delete_history_except_anchor(context, chat.id, anchor.message_id)
 
-    # Show the normal menu and remove only the temporary message.
-    await core.start(update, context)
+def monday_of(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def current_monday() -> date:
+    return monday_of(datetime.now(ORDER_TZ).date())
+
+
+def week_bounds_utc(start: date) -> tuple[str, str]:
+    """Inclusive Monday midnight, exclusive next Monday midnight, local time."""
+    beginning = datetime.combine(start, time.min, tzinfo=ORDER_TZ)
+    ending = datetime.combine(start + timedelta(days=7), time.min, tzinfo=ORDER_TZ)
+    return tuple(
+        value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        for value in (beginning, ending)
+    )
+
+
+def read_order_page(start: date | None, page: int) -> list[dict]:
+    params = {
+        "select": "id,status,quantity,created_at",
+        "order": "created_at.desc,id.desc",
+        "limit": str(ORDERS_PAGE_SIZE + 1),
+        "offset": str(page * ORDERS_PAGE_SIZE),
+    }
+    if start is not None:
+        lower, upper = week_bounds_utc(start)
+        params["and"] = f"(created_at.gte.{lower},created_at.lt.{upper})"
+
+    # Reuse existing authenticated read-only Supabase client and schema.
+    return core.storage._request("GET", "label_orders", params=params) or []
+
+
+def order_page_callback(start: date | None, page: int = 0) -> str:
+    return f"admin_week:{start.isoformat() if start else 'all'}:{page}"
+
+
+def parse_order_page(data: str, this_week: date) -> tuple[date | None, int]:
+    if data == "admin_orders":
+        return this_week, 0
+    prefix, selected, page_text = data.split(":")
+    if prefix != "admin_week":
+        raise ValueError("Invalid callback")
+    page = int(page_text)
+    if not 0 <= page <= 100_000:
+        raise ValueError("Invalid page")
+    if selected == "all":
+        return None, page
+    start = date.fromisoformat(selected)
+    if start.weekday() != 0 or start > this_week:
+        raise ValueError("Invalid week")
+    return start, page
+
+
+def local_order_date(value) -> str:
+    if not value:
+        return ""
     try:
-        await context.bot.delete_message(chat_id=chat.id, message_id=anchor.message_id)
-    except TelegramError:
-        pass
+        timestamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+        return timestamp.astimezone(ORDER_TZ).strftime("%d/%m")
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
+async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query:
+        return
+    if not core.is_admin(query.from_user):
+        await query.answer("No autorizado.", show_alert=True)
+        raise ApplicationHandlerStop
+
+    this_week = current_monday()
+    try:
+        selection = query.data
+        if selection == "admin_orders":
+            selection = context.user_data.get("admin_order_page", selection)
+        start, page = parse_order_page(selection, this_week)
+    except (ValueError, TypeError):
+        await query.answer("Semana no válida.", show_alert=True)
+        raise ApplicationHandlerStop
+
+    context.user_data["admin_order_page"] = order_page_callback(start, page)
+    await query.answer()
+    try:
+        orders = await core.db(read_order_page, start, page)
+    except Exception:
+        logger.exception("Error al consultar la lista de pedidos")
+        await query.message.reply_text(
+            "No pude consultar los pedidos. Inténtalo de nuevo.",
+            reply_markup=core.admin_menu(),
+        )
+        raise ApplicationHandlerStop
+
+    previous_week = this_week - timedelta(days=7)
+    rows = [
+        [
+            InlineKeyboardButton("Esta semana", callback_data=order_page_callback(this_week)),
+            InlineKeyboardButton("Semana pasada", callback_data=order_page_callback(previous_week)),
+        ],
+        [InlineKeyboardButton("Todos los pedidos", callback_data=order_page_callback(None))],
+    ]
+
+    if start is None:
+        heading = "📦 <b>Todos los pedidos</b>"
+    else:
+        end = start + timedelta(days=6)
+        heading = (
+            "📦 <b>Pedidos por semana</b>\n"
+            f"{start:%d/%m/%Y} al {end:%d/%m/%Y}\n"
+            f"Hora de {ORDER_TZ_LABEL} · lunes a domingo"
+        )
+        week_navigation = [
+            InlineKeyboardButton(
+                "⬅️ Semana anterior",
+                callback_data=order_page_callback(start - timedelta(days=7)),
+            ),
+        ]
+        if start < this_week:
+            week_navigation.append(
+                InlineKeyboardButton(
+                    "Semana siguiente ➡️",
+                    callback_data=order_page_callback(start + timedelta(days=7)),
+                )
+            )
+        rows.append(week_navigation)
+
+    for order in orders[:ORDERS_PAGE_SIZE]:
+        status = core.STATUS_LABELS.get(order.get("status"), order.get("status", "Sin estado"))
+        order_date = local_order_date(order.get("created_at"))
+        label = f"{order.get('id')} · {order_date} · {status} · {order.get('quantity')} etiqueta(s)"
+        rows.append([InlineKeyboardButton(label[:64], callback_data=f"order:{order['id']}")])
+
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton("⬅️ Página anterior", callback_data=order_page_callback(start, page - 1)))
+    if len(orders) > ORDERS_PAGE_SIZE:
+        navigation.append(InlineKeyboardButton("Página siguiente ➡️", callback_data=order_page_callback(start, page + 1)))
+    if navigation:
+        rows.append(navigation)
+    rows.append([InlineKeyboardButton("⬅️ Panel", callback_data="admin_panel")])
+
+    if not orders:
+        result = "No hay pedidos en esta página."
+    else:
+        first = page * ORDERS_PAGE_SIZE + 1
+        last = first + min(len(orders), ORDERS_PAGE_SIZE) - 1
+        result = f"Mostrando pedidos {first}–{last} · Página {page + 1}"
+
+    await query.message.reply_text(
+        f"{heading}\n\n{result}",
+        reply_markup=InlineKeyboardMarkup(rows),
+        parse_mode=ParseMode.HTML,
+    )
+    raise ApplicationHandlerStop
 
 
 def build_application():
     core.clear_chat = patched_clear_chat
-    return base.build_application()
+    app = base.build_application()
+    app.add_handler(
+        CallbackQueryHandler(weekly_admin_orders, pattern=r"^(?:admin_orders$|admin_week:)"),
+        group=-4,
+    )
+    return app
 
 
 def run() -> None:
