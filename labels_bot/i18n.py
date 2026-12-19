@@ -132,7 +132,8 @@ async def initialize(update, context):
     command = command[0].split("@")[0].lower() if command else ""
     action = query.data if query and isinstance(query.data, str) else ""
     language = await language_for(user.id)
-    CURRENT_LANGUAGE.set(language if language in ("en", "es") else "es")
+    # None indicates a confirmed missing preference; tr() still defaults to Spanish.
+    CURRENT_LANGUAGE.set(language if language in ("en", "es") or language is None else "es")
     if action in ("language:es", "language:en"):
         from telegram import BotCommandScopeChat
         import bot as core
@@ -160,7 +161,8 @@ async def initialize(update, context):
     if action == "language_menu" or command in ("/language", "/idioma"):
         await prompt_language(update)
         raise ApplicationHandlerStop
-    if command in ("/anuncios_on", "/anuncios_off", "/announcements_on", "/announcements_off"):
+    # Clear must reach the bounded chat-cleanup handler even before language selection.
+    if command in ("/clear", "/anuncios_on", "/anuncios_off", "/announcements_on", "/announcements_off"):
         return
     if language is None:
         await prompt_language(update)

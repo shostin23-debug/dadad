@@ -1,4 +1,4 @@
-from i18n import tr, LocalizedDict, language_for, use_language
+from i18n import tr, LocalizedDict, language_for, use_language, CURRENT_LANGUAGE, prompt_language
 import asyncio
 import hashlib
 import logging
@@ -79,7 +79,11 @@ async def patched_clear_chat(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     # Open the menu immediately. The cleanup cannot delete newer messages.
-    await core.start(update, context)
+    if CURRENT_LANGUAGE.get() is None:
+        context.user_data.clear()
+        await prompt_language(update)
+    else:
+        await core.start(update, context)
     if chat.id in ACTIVE_CLEARS:
         return
     ACTIVE_CLEARS.add(chat.id)
