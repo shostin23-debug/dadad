@@ -6,8 +6,9 @@ from secrets import token_hex
 from time import monotonic
 
 import bot as core
+import announcement_reports as reports
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
-from telegram.error import Forbidden, RetryAfter, TelegramError
+from telegram.error import BadRequest, Forbidden, RetryAfter, NetworkError, TelegramError
 from telegram.ext import (
     ApplicationHandlerStop, CallbackQueryHandler, CommandHandler,
     ContextTypes, MessageHandler, TypeHandler, filters,
@@ -21,6 +22,9 @@ REGISTERED = set()
 REGISTERING = set()
 OPTED_OUT = set()
 REGISTER_BACKOFF_UNTIL = 0.0
+IDENTITY_BACKOFF_UNTIL = 0.0
+IDENTITY_SYNCED = set()
+USER_IDENTITIES = {}
 BROADCAST_RUNNING = False
 logger = logging.getLogger("labels_bot.announcements")
 
@@ -50,11 +54,18 @@ def save_preference(user_id, enabled):
     )
 
 
-async def background_register(user_id):
-    global REGISTER_BACKOFF_UNTIL
+async def background_register(user_id, identity):
+    global REGISTER_BACKOFF_UNTIL, IDENTITY_BACKOFF_UNTIL
     try:
-        await core.db(register_user, user_id)
-        REGISTERED.add(user_id)
+        if user_id not in REGISTERED:
+            await core.db(register_user, user_id)
+            REGISTERED.add(user_id)
+        if monotonic() >= IDENTITY_BACKOFF_UNTIL:
+            try:
+                await core.db(reports.update_identity, user_id, identity)
+                IDENTITY_SYNCED.add(user_id)
+            except Exception:
+                IDENTITY_BACKOFF_UNTIL = monotonic() + 60
     except Exception:
         # A not-yet-installed registry must not break orders or tickets.
         if monotonic() >= REGISTER_BACKOFF_UNTIL:
@@ -66,12 +77,18 @@ async def background_register(user_id):
 
 async def track_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = private_user(update)
-    if not user or user.id in REGISTERED or user.id in REGISTERING:
+    if not user:
+        return
+    identity = reports.identity_from(user)
+    USER_IDENTITIES[user.id] = identity
+    if user.id in REGISTERING:
+        return
+    if user.id in REGISTERED and (user.id in IDENTITY_SYNCED or monotonic() < IDENTITY_BACKOFF_UNTIL):
         return
     if monotonic() < REGISTER_BACKOFF_UNTIL:
         return
     REGISTERING.add(user.id)
-    context.application.create_task(background_register(user.id), update=update)
+    context.application.create_task(background_register(user.id, identity), update=update)
 
 
 def recipient_ids():
@@ -184,34 +201,54 @@ async def capture_announcement(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def deliver_one(bot, user_id, text):
-    """Only retry an explicit rate-limit rejection, never an ambiguous timeout."""
+    """Record the actual Telegram result, without re-sending ambiguous failures."""
+    row = {"user_id": user_id, **USER_IDENTITIES.get(user_id, {})}
     for attempt in range(2):
         if user_id in OPTED_OUT:
-            return "skipped"
+            return {**row, "status": "skipped", "reason": "Desactivó los anuncios"}
         try:
-            await bot.send_message(chat_id=user_id, text=text)
-            return "sent"
+            message = await bot.send_message(chat_id=user_id, text=text)
+            identity = reports.identity_from(getattr(message, "chat", None))
+            row.update({key: value for key, value in identity.items() if value})
+            return {**row, "status": "sent"}
         except RetryAfter as exc:
             delay = exc.retry_after
             if hasattr(delay, "total_seconds"):
                 delay = delay.total_seconds()
             if attempt or delay > 60:
-                return "failed"
+                return {**row, "status": "failed", "reason": "Límite de envíos de Telegram"}
             await asyncio.sleep(max(0, float(delay)) + 0.25)
-        except (Forbidden, TelegramError):
-            return "failed"
-    return "failed"
+        except Forbidden:
+            return {**row, "status": "failed", "reason": "Telegram no permite enviar al chat (posible bloqueo)"}
+        except BadRequest:
+            return {**row, "status": "failed", "reason": "Chat no disponible o petición rechazada por Telegram"}
+        except NetworkError:
+            return {**row, "status": "failed", "reason": "Conexión interrumpida; entrega no confirmada"}
+        except TelegramError:
+            return {**row, "status": "failed", "reason": "Telegram rechazó o no confirmó el envío"}
+    return {**row, "status": "failed", "reason": "Envío no confirmado"}
 
 
 async def send_announcement(bot, admin_id, recipients, text):
     global BROADCAST_RUNNING
-    counts = {"sent": 0, "failed": 0, "skipped": 0}
+    report_id = token_hex(8)
+    results = []
     interrupted = False
     try:
         for user_id in recipients:
-            result = await deliver_one(bot, user_id, text)
-            counts[result] += 1
+            row = await deliver_one(bot, user_id, text)
+            results.append(row)
             await asyncio.sleep(ANNOUNCEMENT_INTERVAL)
+        # A rejected chat may not return its username. Use the existing user registry or order/ticket records.
+        for row in results:
+            if not row.get("username") and not row.get("name"):
+                try:
+                    identity = await asyncio.wait_for(
+                        core.db(reports.lookup_identity, row["user_id"]), timeout=5
+                    )
+                    row.update({key: value for key, value in identity.items() if value})
+                except Exception:
+                    pass
     except asyncio.CancelledError:
         interrupted = True
         raise
@@ -219,23 +256,53 @@ async def send_announcement(bot, admin_id, recipients, text):
         interrupted = True
         logger.warning("Announcement broadcast interrupted.", exc_info=True)
     finally:
+        report = reports.create_report(report_id, results, complete=not interrupted)
+        reports.remember(report)
+        saved = True
+        try:
+            await asyncio.wait_for(core.db(reports.save_report, report), timeout=10)
+        except Exception:
+            saved = False
+            logger.warning("Delivery report stored temporarily in memory; Supabase report table unavailable.")
         BROADCAST_RUNNING = False
-        if not interrupted:
-            try:
-                await bot.send_message(
-                    chat_id=admin_id,
-                    text=(
-                        "📢 Envío de anuncio finalizado\n\n"
-                        f"✅ Entregados: {counts['sent']}\n"
-                        f"❌ No entregados: {counts['failed']}\n"
-                        f"⏭ Omitidos: {counts['skipped']}"
-                    ),
-                    reply_markup=core.admin_menu(),
-                )
-            except TelegramError:
-                logger.warning("Could not send the announcement delivery report.")
-        else:
+        try:
+            suffix = "" if saved else "\n\n⚠️ Informe temporal: se perderá al reiniciar el servidor hasta configurar la tabla de informes."
+            await bot.send_message(
+                chat_id=admin_id,
+                text=reports.summary_text(report) + suffix,
+                reply_markup=reports.report_keyboard(report),
+            )
+        except TelegramError:
+            logger.warning("Could not send the announcement delivery report.")
+        if interrupted:
             logger.warning("Announcement incomplete; do not automatically resend.")
+
+
+async def report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user = private_user(update)
+    if not user or not core.is_admin(user):
+        await query.answer("No autorizado.", show_alert=True)
+        raise ApplicationHandlerStop
+    await query.answer()
+    try:
+        if query.data == "announce_last_report":
+            report = await asyncio.wait_for(core.db(reports.latest_report), timeout=12)
+            if not report:
+                await query.message.reply_text("Todavía no hay informes de anuncios detallados.")
+            else:
+                await query.message.reply_text(reports.summary_text(report), reply_markup=reports.report_keyboard(report))
+        else:
+            _, report_id, status, page_text = query.data.split(":")
+            report = await asyncio.wait_for(core.db(reports.get_report, report_id), timeout=12)
+            if not report:
+                await query.message.reply_text("Este informe no está disponible.")
+            else:
+                text, keyboard = reports.report_page(report, status, int(page_text))
+                await query.message.reply_text(text, reply_markup=keyboard)
+    except Exception:
+        await query.message.reply_text("No pude consultar este informe. Puedes intentarlo de nuevo.")
+    raise ApplicationHandlerStop
 
 
 async def announcement_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -313,6 +380,9 @@ def install(app):
         rows.insert(max(0, len(rows) - 1), [
             InlineKeyboardButton("📢 Enviar anuncio", callback_data="admin_announce")
         ])
+        rows.insert(max(0, len(rows) - 1), [
+            InlineKeyboardButton("📋 Último informe de anuncios", callback_data="announce_last_report")
+        ])
         return InlineKeyboardMarkup(rows)
 
     core.admin_menu = menu_with_announcement
@@ -321,5 +391,9 @@ def install(app):
     app.add_handler(CallbackQueryHandler(
         announcement_callback,
         pattern=r"^(?:admin_announce$|announce_(?:confirm|cancel):[0-9a-f]{16}$)",
+    ), group=-5)
+    app.add_handler(CallbackQueryHandler(
+        report_callback,
+        pattern=r"^(?:announce_last_report$|announce_report:[0-9a-f]{16}:(?:sent|failed|skipped):[0-9]+$)",
     ), group=-5)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, capture_announcement), group=-5)
