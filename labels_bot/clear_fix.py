@@ -298,6 +298,8 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
 def build_application():
     core.clear_chat = patched_clear_chat
     app = base.build_application()
+    from announcements import install
+    install(app)
     app.add_handler(
         CallbackQueryHandler(weekly_admin_orders, pattern=r"^(?:admin_orders$|admin_week:)"),
         group=-4,
