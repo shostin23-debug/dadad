@@ -1,3 +1,4 @@
+from i18n import tr, LocalizedDict, language_for, use_language
 import asyncio
 import hashlib
 import logging
@@ -63,7 +64,7 @@ async def run_clear(bot, chat_id: int, newest_id: int) -> None:
     except (TelegramError, TimeoutError):
         # Old or inaccessible messages can be rejected by Telegram.
         # Do not retry individually or block the update queue.
-        logger.info("No se pudieron borrar todos los mensajes recientes.")
+        logger.info(tr('No se pudieron borrar todos los mensajes recientes.'))
     finally:
         ACTIVE_CLEARS.discard(chat_id)
 
@@ -74,7 +75,7 @@ async def patched_clear_chat(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not chat or not message:
         return
     if chat.type != "private":
-        await message.reply_text("El comando /clear solamente funciona en el chat privado con el bot.")
+        await message.reply_text(tr('El comando /clear solamente funciona en el chat privado con el bot.'))
         return
 
     # Open the menu immediately. The cleanup cannot delete newer messages.
@@ -177,7 +178,7 @@ def local_order_date(value) -> str:
         timestamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=timezone.utc)
-        return timestamp.astimezone(ORDER_TZ).strftime("%d/%m")
+        return timestamp.astimezone(ORDER_TZ).strftime("%m/%d" if tr("Nueva York") == "New York" else "%d/%m")
     except (TypeError, ValueError, OverflowError):
         return ""
 
@@ -187,7 +188,7 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not query:
         return
     if not core.is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         raise ApplicationHandlerStop
 
     this_week = current_monday()
@@ -197,7 +198,7 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
             selection = context.user_data.get("admin_order_page", selection)
         start, page = parse_order_page(selection, this_week)
     except (ValueError, TypeError):
-        await query.answer("Semana no válida.", show_alert=True)
+        await query.answer(tr('Semana no válida.'), show_alert=True)
         raise ApplicationHandlerStop
 
     context.user_data["admin_order_page"] = order_page_callback(start, page)
@@ -207,7 +208,7 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
     except Exception:
         logger.exception("Error al consultar la lista de pedidos")
         await query.message.reply_text(
-            "No pude consultar los pedidos. Inténtalo de nuevo.",
+            tr('No pude consultar los pedidos. Inténtalo de nuevo.'),
             reply_markup=core.admin_menu(),
         )
         raise ApplicationHandlerStop
@@ -229,63 +230,61 @@ async def weekly_admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE
     previous_week = this_week - timedelta(days=7)
     rows = [
         [
-            InlineKeyboardButton("Esta semana", callback_data=order_page_callback(this_week)),
-            InlineKeyboardButton("Semana pasada", callback_data=order_page_callback(previous_week)),
+            InlineKeyboardButton(tr('Esta semana'), callback_data=order_page_callback(this_week)),
+            InlineKeyboardButton(tr('Semana pasada'), callback_data=order_page_callback(previous_week)),
         ],
-        [InlineKeyboardButton("Todos los pedidos", callback_data=order_page_callback(None))],
+        [InlineKeyboardButton(tr('Todos los pedidos'), callback_data=order_page_callback(None))],
     ]
 
     if start is None:
-        heading = "📦 <b>Todos los pedidos</b>"
+        heading = tr('📦 <b>Todos los pedidos</b>')
     else:
         end = start + timedelta(days=6)
         heading = (
-            "📦 <b>Pedidos por semana</b>\n"
-            f"{start:%d/%m/%Y} al {end:%d/%m/%Y}\n"
-            f"Hora de {ORDER_TZ_LABEL} · lunes a domingo"
+            tr('📦 <b>Pedidos por semana</b>\n{0:%d/%m/%Y} al {1:%d/%m/%Y}\nHora de {2} · lunes a domingo', start, end, tr(ORDER_TZ_LABEL))
         )
         week_navigation = [
             InlineKeyboardButton(
-                "⬅️ Semana anterior",
+                tr('⬅️ Semana anterior'),
                 callback_data=order_page_callback(start - timedelta(days=7)),
             ),
         ]
         if start < this_week:
             week_navigation.append(
                 InlineKeyboardButton(
-                    "Semana siguiente ➡️",
+                    tr('Semana siguiente ➡️'),
                     callback_data=order_page_callback(start + timedelta(days=7)),
                 )
             )
         rows.append(week_navigation)
 
     for order in orders[:ORDERS_PAGE_SIZE]:
-        status = core.STATUS_LABELS.get(order.get("status"), order.get("status", "Sin estado"))
+        status = core.STATUS_LABELS.get(order.get("status"), order.get("status", tr('Sin estado')))
         order_date = local_order_date(order.get("created_at"))
-        label = f"{order.get('id')} · {order_date} · {status} · {order.get('quantity')} etiqueta(s)"
+        label = tr('{0} · {1} · {2} · {3} etiqueta(s)', order.get('id'), order_date, status, order.get('quantity'))
         rows.append([InlineKeyboardButton(label[:64], callback_data=f"order:{order['id']}")])
 
     navigation = []
     if page > 0:
-        navigation.append(InlineKeyboardButton("⬅️ Página anterior", callback_data=order_page_callback(start, page - 1)))
+        navigation.append(InlineKeyboardButton(tr('⬅️ Página anterior'), callback_data=order_page_callback(start, page - 1)))
     if len(orders) > ORDERS_PAGE_SIZE:
-        navigation.append(InlineKeyboardButton("Página siguiente ➡️", callback_data=order_page_callback(start, page + 1)))
+        navigation.append(InlineKeyboardButton(tr('Página siguiente ➡️'), callback_data=order_page_callback(start, page + 1)))
     if navigation:
         rows.append(navigation)
-    rows.append([InlineKeyboardButton("⬅️ Panel", callback_data="admin_panel")])
+    rows.append([InlineKeyboardButton(tr('⬅️ Panel'), callback_data="admin_panel")])
 
     if not orders:
-        result = "No hay pedidos en esta página."
+        result = tr('No hay pedidos en esta página.')
     else:
         first = page * ORDERS_PAGE_SIZE + 1
         last = first + min(len(orders), ORDERS_PAGE_SIZE) - 1
-        result = f"Mostrando pedidos {first}–{last} · Página {page + 1}"
+        result = tr('Mostrando pedidos {0}–{1} · Página {2}', first, last, page + 1)
 
     if totals is None:
-        summary = "Totales no disponibles temporalmente."
+        summary = tr('Totales no disponibles temporalmente.')
     else:
         count, labels = totals
-        summary = f"Pedidos totales: <b>{count}</b>\nLabels totales: <b>{labels}</b>"
+        summary = tr('Pedidos totales: <b>{0}</b>\nLabels totales: <b>{1}</b>', count, labels)
 
     await query.message.reply_text(
         f"{heading}\n\n{summary}\n\n{result}",
@@ -299,7 +298,9 @@ def build_application():
     core.clear_chat = patched_clear_chat
     app = base.build_application()
     from announcements import install
+    from i18n import install as install_language
     install(app)
+    install_language(app)
     app.add_handler(
         CallbackQueryHandler(weekly_admin_orders, pattern=r"^(?:admin_orders$|admin_week:)"),
         group=-4,
@@ -325,3 +326,4 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+

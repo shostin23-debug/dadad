@@ -1,3 +1,4 @@
+from i18n import tr, LocalizedDict, language_for, use_language
 import hashlib
 import os
 
@@ -14,7 +15,7 @@ from telegram.ext import (
 
 async def ticket_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.effective_message.reply_text(
-        "🎫 Selecciona el tipo de ayuda:",
+        tr('🎫 Selecciona el tipo de ayuda:'),
         reply_markup=core.help_menu(),
     )
     raise ApplicationHandlerStop
@@ -23,21 +24,21 @@ async def ticket_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def fixed_set_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not core.is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         raise ApplicationHandlerStop
 
     _, order_id, status = query.data.split(":", 2)
     if status not in core.STATUS_LABELS:
-        await query.answer("Estado no válido.", show_alert=True)
+        await query.answer(tr('Estado no válido.'), show_alert=True)
         raise ApplicationHandlerStop
 
     order = await core.db(core.storage.get_order, order_id)
     if not order:
-        await query.answer("Pedido no encontrado.", show_alert=True)
+        await query.answer(tr('Pedido no encontrado.'), show_alert=True)
         raise ApplicationHandlerStop
 
     if order.get("status") == status:
-        await query.answer("El pedido ya tiene ese estado.", show_alert=True)
+        await query.answer(tr('El pedido ya tiene ese estado.'), show_alert=True)
         raise ApplicationHandlerStop
 
     await query.answer()
@@ -93,3 +94,4 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+

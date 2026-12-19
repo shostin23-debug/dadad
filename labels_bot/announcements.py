@@ -1,4 +1,5 @@
 """Admin-only broadcast of service announcements to registered private bot users."""
+from i18n import tr, LocalizedDict, language_for, use_language
 
 import asyncio
 import logging
@@ -123,28 +124,28 @@ async def announcement_preference(update: Update, context: ContextTypes.DEFAULT_
     if not user:
         raise ApplicationHandlerStop
     command = update.effective_message.text.split()[0].split("@")[0].lower()
-    enabled = command == "/anuncios_on"
+    enabled = command in ("/anuncios_on", "/announcements_on")
     try:
         await core.db(save_preference, user.id, enabled)
     except Exception:
         await update.effective_message.reply_text(
-            "No pude guardar tu preferencia de anuncios. Intenta más tarde."
+            tr('No pude guardar tu preferencia de anuncios. Intenta más tarde.')
         )
         raise ApplicationHandlerStop
     REGISTERED.add(user.id)
     if enabled:
         OPTED_OUT.discard(user.id)
-        text = "✅ Volverás a recibir anuncios del bot."
+        text = tr('✅ Volverás a recibir anuncios del bot.')
     else:
         OPTED_OUT.add(user.id)
-        text = "✅ Ya no recibirás anuncios generales. Tus avisos de pedidos y tickets siguen activos."
+        text = tr('✅ Ya no recibirás anuncios generales. Tus avisos de pedidos y tickets siguen activos.')
     await update.effective_message.reply_text(text)
     raise ApplicationHandlerStop
 
 
 def cancel_keyboard(nonce):
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("Cancelar", callback_data=f"announce_cancel:{nonce}")],
+        [InlineKeyboardButton(tr('Cancelar'), callback_data=f"announce_cancel:{nonce}")],
     ])
 
 
@@ -155,7 +156,7 @@ def reset_draft(context):
 
 
 def broadcast_text(text):
-    return f"📢 Anuncio\n\n{text}\n\nPara dejar de recibir anuncios: /anuncios_off"
+    return tr('📢 Anuncio\n\n{0}\n\nPara dejar de recibir anuncios: /anuncios_off', text)
 
 
 async def capture_announcement(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -167,20 +168,19 @@ async def capture_announcement(update: Update, context: ContextTypes.DEFAULT_TYP
     message = update.effective_message
     text = message.text.strip()
     if not text or len(text.encode("utf-16-le")) // 2 > MAX_TEXT_UNITS:
-        await message.reply_text("Escribe un anuncio de texto de hasta 3500 caracteres.")
+        await message.reply_text(tr('Escribe un anuncio de texto de hasta 3500 caracteres.'))
         raise ApplicationHandlerStop
 
     draft = context.user_data.get("announcement")
     if not draft:
         reset_draft(context)
-        await message.reply_text("Abre de nuevo el panel de anuncios.")
+        await message.reply_text(tr('Abre de nuevo el panel de anuncios.'))
         raise ApplicationHandlerStop
     try:
         ids = await asyncio.wait_for(core.db(recipient_ids), timeout=15)
     except Exception:
         await message.reply_text(
-            "No pude consultar el registro de usuarios. "
-            "Verifica que la tabla de anuncios esté configurada en Supabase y vuelve a intentar.",
+            tr('No pude consultar el registro de usuarios. Verifica que la tabla de anuncios esté configurada en Supabase y vuelve a intentar.'),
             reply_markup=cancel_keyboard(draft["nonce"]),
         )
         raise ApplicationHandlerStop
@@ -188,13 +188,12 @@ async def capture_announcement(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data["mode"] = "announcement_preview"
     await message.reply_text(broadcast_text(text))
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"✅ Enviar a {len(ids)} usuarios", callback_data=f"announce_confirm:{draft['nonce']}")],
-        [InlineKeyboardButton("✏️ Redactar de nuevo", callback_data="admin_announce")],
-        [InlineKeyboardButton("Cancelar", callback_data=f"announce_cancel:{draft['nonce']}")],
+        [InlineKeyboardButton(tr('✅ Enviar a {0} usuarios', len(ids)), callback_data=f"announce_confirm:{draft['nonce']}")],
+        [InlineKeyboardButton(tr('✏️ Redactar de nuevo'), callback_data="admin_announce")],
+        [InlineKeyboardButton(tr('Cancelar'), callback_data=f"announce_cancel:{draft['nonce']}")],
     ])
     await message.reply_text(
-        f"Vista previa lista. Destinatarios registrados: {len(ids)}. "
-        "No se enviará nada hasta que confirmes.",
+        tr('Vista previa lista. Destinatarios registrados: {0}. No se enviará nada hasta que confirmes.', len(ids)),
         reply_markup=keyboard,
     )
     raise ApplicationHandlerStop
@@ -236,7 +235,8 @@ async def send_announcement(bot, admin_id, recipients, text):
     interrupted = False
     try:
         for user_id in recipients:
-            row = await deliver_one(bot, user_id, text)
+            with use_language(await language_for(user_id)):
+                row = await deliver_one(bot, user_id, broadcast_text(text))
             results.append(row)
             await asyncio.sleep(ANNOUNCEMENT_INTERVAL)
         # A rejected chat may not return its username. Use the existing user registry or order/ticket records.
@@ -266,7 +266,7 @@ async def send_announcement(bot, admin_id, recipients, text):
             logger.warning("Delivery report stored temporarily in memory; Supabase report table unavailable.")
         BROADCAST_RUNNING = False
         try:
-            suffix = "" if saved else "\n\n⚠️ Informe temporal: se perderá al reiniciar el servidor hasta configurar la tabla de informes."
+            suffix = "" if saved else tr('\n\n⚠️ Informe temporal: se perderá al reiniciar el servidor hasta configurar la tabla de informes.')
             await bot.send_message(
                 chat_id=admin_id,
                 text=reports.summary_text(report) + suffix,
@@ -282,26 +282,26 @@ async def report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user = private_user(update)
     if not user or not core.is_admin(user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         raise ApplicationHandlerStop
     await query.answer()
     try:
         if query.data == "announce_last_report":
             report = await asyncio.wait_for(core.db(reports.latest_report), timeout=12)
             if not report:
-                await query.message.reply_text("Todavía no hay informes de anuncios detallados.")
+                await query.message.reply_text(tr('Todavía no hay informes de anuncios detallados.'))
             else:
                 await query.message.reply_text(reports.summary_text(report), reply_markup=reports.report_keyboard(report))
         else:
             _, report_id, status, page_text = query.data.split(":")
             report = await asyncio.wait_for(core.db(reports.get_report, report_id), timeout=12)
             if not report:
-                await query.message.reply_text("Este informe no está disponible.")
+                await query.message.reply_text(tr('Este informe no está disponible.'))
             else:
                 text, keyboard = reports.report_page(report, status, int(page_text))
                 await query.message.reply_text(text, reply_markup=keyboard)
     except Exception:
-        await query.message.reply_text("No pude consultar este informe. Puedes intentarlo de nuevo.")
+        await query.message.reply_text(tr('No pude consultar este informe. Puedes intentarlo de nuevo.'))
     raise ApplicationHandlerStop
 
 
@@ -310,12 +310,12 @@ async def announcement_callback(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     user = private_user(update)
     if not user or not core.is_admin(user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         raise ApplicationHandlerStop
 
     if query.data == "admin_announce":
         if BROADCAST_RUNNING:
-            await query.answer("Ya hay un anuncio en proceso de envío.", show_alert=True)
+            await query.answer(tr('Ya hay un anuncio en proceso de envío.'), show_alert=True)
             raise ApplicationHandlerStop
         nonce = token_hex(8)
         reset_draft(context)
@@ -323,8 +323,7 @@ async def announcement_callback(update: Update, context: ContextTypes.DEFAULT_TY
         context.user_data["announcement"] = {"nonce": nonce}
         await query.answer()
         await query.message.reply_text(
-            "📢 Escribe el anuncio que deseas enviar a los usuarios registrados. "
-            "Primero verás una vista previa y podrás confirmar o cancelar.",
+            tr('📢 Escribe el anuncio que deseas enviar a los usuarios registrados. Primero verás una vista previa y podrás confirmar o cancelar.'),
             reply_markup=cancel_keyboard(nonce),
         )
         raise ApplicationHandlerStop
@@ -332,22 +331,22 @@ async def announcement_callback(update: Update, context: ContextTypes.DEFAULT_TY
     action, _, nonce = query.data.partition(":")
     draft = context.user_data.get("announcement")
     if not draft or draft.get("nonce") != nonce:
-        await query.answer("Este anuncio ya no está activo.", show_alert=True)
+        await query.answer(tr('Este anuncio ya no está activo.'), show_alert=True)
         raise ApplicationHandlerStop
     if action == "announce_cancel":
         reset_draft(context)
-        await query.answer("Anuncio cancelado.")
-        await query.message.reply_text("No se envió ningún anuncio.", reply_markup=core.admin_menu())
+        await query.answer(tr('Anuncio cancelado.'))
+        await query.message.reply_text(tr('No se envió ningún anuncio.'), reply_markup=core.admin_menu())
         raise ApplicationHandlerStop
     if (
         action != "announce_confirm"
         or context.user_data.get("mode") != "announcement_preview"
         or "text" not in draft
     ):
-        await query.answer("Primero redacta el anuncio.", show_alert=True)
+        await query.answer(tr('Primero redacta el anuncio.'), show_alert=True)
         raise ApplicationHandlerStop
     if BROADCAST_RUNNING:
-        await query.answer("Ya hay un anuncio en proceso.", show_alert=True)
+        await query.answer(tr('Ya hay un anuncio en proceso.'), show_alert=True)
         raise ApplicationHandlerStop
 
     await query.answer()
@@ -355,20 +354,20 @@ async def announcement_callback(update: Update, context: ContextTypes.DEFAULT_TY
     try:
         eligible = set(await asyncio.wait_for(core.db(recipient_ids), timeout=15))
     except Exception:
-        await query.message.reply_text("No pude verificar los destinatarios. No se ha enviado nada; puedes volver a confirmar.")
+        await query.message.reply_text(tr('No pude verificar los destinatarios. No se ha enviado nada; puedes volver a confirmar.'))
         raise ApplicationHandlerStop
     recipients = tuple(uid for uid in draft["recipients"] if uid in eligible and uid not in OPTED_OUT)
     if not recipients:
         reset_draft(context)
-        await query.message.reply_text("No hay destinatarios disponibles. No se envió nada.", reply_markup=core.admin_menu())
+        await query.message.reply_text(tr('No hay destinatarios disponibles. No se envió nada.'), reply_markup=core.admin_menu())
         raise ApplicationHandlerStop
 
-    text = broadcast_text(draft["text"])
+    text = draft["text"]
     # Consume the confirmation before scheduling; a repeated button cannot resend.
     reset_draft(context)
     BROADCAST_RUNNING = True
     context.application.create_task(send_announcement(context.bot, user.id, recipients, text), update=update)
-    await query.message.reply_text(f"📢 Enviando a {len(recipients)} usuarios. Te avisaré cuando termine.")
+    await query.message.reply_text(tr('📢 Enviando a {0} usuarios. Te avisaré cuando termine.', len(recipients)))
     raise ApplicationHandlerStop
 
 
@@ -378,16 +377,16 @@ def install(app):
     def menu_with_announcement():
         rows = [list(row) for row in original_admin_menu().inline_keyboard]
         rows.insert(max(0, len(rows) - 1), [
-            InlineKeyboardButton("📢 Enviar anuncio", callback_data="admin_announce")
+            InlineKeyboardButton(tr('📢 Enviar anuncio'), callback_data="admin_announce")
         ])
         rows.insert(max(0, len(rows) - 1), [
-            InlineKeyboardButton("📋 Último informe de anuncios", callback_data="announce_last_report")
+            InlineKeyboardButton(tr('📋 Último informe de anuncios'), callback_data="announce_last_report")
         ])
         return InlineKeyboardMarkup(rows)
 
     core.admin_menu = menu_with_announcement
-    app.add_handler(TypeHandler(Update, track_user), group=-10)
-    app.add_handler(CommandHandler(["anuncios_on", "anuncios_off"], announcement_preference), group=-6)
+    app.add_handler(TypeHandler(Update, track_user), group=-30)
+    app.add_handler(CommandHandler(["anuncios_on", "anuncios_off", "announcements_on", "announcements_off"], announcement_preference), group=-6)
     app.add_handler(CallbackQueryHandler(
         announcement_callback,
         pattern=r"^(?:admin_announce$|announce_(?:confirm|cancel):[0-9a-f]{16}$)",
@@ -397,3 +396,4 @@ def install(app):
         pattern=r"^(?:announce_last_report$|announce_report:[0-9a-f]{16}:(?:sent|failed|skipped):[0-9]+$)",
     ), group=-5)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, capture_announcement), group=-5)
+

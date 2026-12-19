@@ -1,3 +1,4 @@
+from i18n import tr, LocalizedDict, language_for, use_language
 import asyncio
 import hashlib
 import html
@@ -34,21 +35,21 @@ BINANCE_PAY_ID = os.getenv("BINANCE_PAY_ID", "796271520")
 UNIT_PRICE = float(os.getenv("LABEL_PRICE", "25"))
 MAX_LABELS = int(os.getenv("MAX_LABELS", "50"))
 
-STATUS_LABELS = {
+STATUS_LABELS = LocalizedDict({
     "pending_payment_review": "⏳ Pago en revisión",
     "approved": "✅ Pago aprobado",
     "processing": "⚙️ Procesando etiquetas",
     "completed": "✅ Completado",
     "rejected": "❌ Pago rechazado",
-}
+})
 
-STATUS_NOTICES = {
+STATUS_NOTICES = LocalizedDict({
     "pending_payment_review": "Recibimos tus archivos y tu comprobante. Revisaremos el pago.",
     "approved": "Tu pago fue aprobado. Tus etiquetas entrarán al proceso.",
     "processing": "Tus etiquetas están siendo procesadas.",
     "completed": "El procesamiento de tus etiquetas fue completado.",
     "rejected": "No pudimos aprobar el pago. Abre un ticket para recibir ayuda.",
-}
+})
 
 storage = SupabaseStorage()
 
@@ -75,12 +76,13 @@ async def db(method, *args, **kwargs):
 
 def main_menu(user=None) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton("🏷 Procesar etiquetas", callback_data="new_order")],
-        [InlineKeyboardButton("📍 Estado de mis etiquetas", callback_data="my_orders")],
-        [InlineKeyboardButton("🎫 Ayuda y preguntas", callback_data="help_menu")],
+        [InlineKeyboardButton(tr('🏷 Procesar etiquetas'), callback_data="new_order")],
+        [InlineKeyboardButton(tr('📍 Estado de mis etiquetas'), callback_data="my_orders")],
+        [InlineKeyboardButton(tr('🎫 Ayuda y preguntas'), callback_data="help_menu")],
     ]
+    rows.append([InlineKeyboardButton(tr("🌐 Cambiar idioma"), callback_data="language_menu")])
     if is_admin(user):
-        rows.append([InlineKeyboardButton("🛠 Panel administrativo", callback_data="admin_panel")])
+        rows.append([InlineKeyboardButton(tr('🛠 Panel administrativo'), callback_data="admin_panel")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -94,43 +96,43 @@ def quantity_menu() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("5", callback_data="qty:5"),
             InlineKeyboardButton("10", callback_data="qty:10"),
-            InlineKeyboardButton("Otra cantidad", callback_data="qty:custom"),
+            InlineKeyboardButton(tr('Otra cantidad'), callback_data="qty:custom"),
         ],
-        [InlineKeyboardButton("❌ Cancelar", callback_data="home")],
+        [InlineKeyboardButton(tr('❌ Cancelar'), callback_data="home")],
     ])
 
 
 def help_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("💳 Pregunta sobre el pago", callback_data="ticket_category:Pago")],
-        [InlineKeyboardButton("🏷 Pregunta sobre etiquetas", callback_data="ticket_category:Etiquetas")],
-        [InlineKeyboardButton("📍 Estado de un pedido", callback_data="ticket_category:Estado")],
-        [InlineKeyboardButton("💬 Otra pregunta", callback_data="ticket_category:Otro")],
-        [InlineKeyboardButton("🏠 Menú principal", callback_data="home")],
+        [InlineKeyboardButton(tr('💳 Pregunta sobre el pago'), callback_data="ticket_category:Pago")],
+        [InlineKeyboardButton(tr('🏷 Pregunta sobre etiquetas'), callback_data="ticket_category:Etiquetas")],
+        [InlineKeyboardButton(tr('📍 Estado de un pedido'), callback_data="ticket_category:Estado")],
+        [InlineKeyboardButton(tr('💬 Otra pregunta'), callback_data="ticket_category:Otro")],
+        [InlineKeyboardButton(tr('🏠 Menú principal'), callback_data="home")],
     ])
 
 
 def upload_progress_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("↩️ Quitar la última", callback_data="remove_last_label")],
-        [InlineKeyboardButton("❌ Cancelar pedido", callback_data="cancel_order")],
+        [InlineKeyboardButton(tr('↩️ Quitar la última'), callback_data="remove_last_label")],
+        [InlineKeyboardButton(tr('❌ Cancelar pedido'), callback_data="cancel_order")],
     ])
 
 
 def admin_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("📦 Pedidos", callback_data="admin_orders")],
-        [InlineKeyboardButton("🎫 Tickets abiertos", callback_data="admin_tickets")],
-        [InlineKeyboardButton("📊 Estadísticas", callback_data="admin_stats")],
-        [InlineKeyboardButton("🏠 Menú principal", callback_data="home")],
+        [InlineKeyboardButton(tr('📦 Pedidos'), callback_data="admin_orders")],
+        [InlineKeyboardButton(tr('🎫 Tickets abiertos'), callback_data="admin_tickets")],
+        [InlineKeyboardButton(tr('📊 Estadísticas'), callback_data="admin_stats")],
+        [InlineKeyboardButton(tr('🏠 Menú principal'), callback_data="home")],
     ])
 
 
 def order_status_keyboard(order_id: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔄 Actualizar", callback_data=f"order:{order_id}")],
-        [InlineKeyboardButton("🎫 Pedir ayuda", callback_data="ticket_category:Estado")],
-        [InlineKeyboardButton("⬅️ Mis pedidos", callback_data="my_orders")],
+        [InlineKeyboardButton(tr('🔄 Actualizar'), callback_data=f"order:{order_id}")],
+        [InlineKeyboardButton(tr('🎫 Pedir ayuda'), callback_data="ticket_category:Estado")],
+        [InlineKeyboardButton(tr('⬅️ Mis pedidos'), callback_data="my_orders")],
     ])
 
 
@@ -140,40 +142,34 @@ def admin_order_keyboard(order: dict) -> InlineKeyboardMarkup:
     rows = []
     if status == "pending_payment_review":
         rows.append([
-            InlineKeyboardButton("✅ Aprobar pago", callback_data=f"set_status:{order_id}:approved"),
-            InlineKeyboardButton("❌ Rechazar", callback_data=f"set_status:{order_id}:rejected"),
+            InlineKeyboardButton(tr('✅ Aprobar pago'), callback_data=f"set_status:{order_id}:approved"),
+            InlineKeyboardButton(tr('❌ Rechazar'), callback_data=f"set_status:{order_id}:rejected"),
         ])
     elif status == "approved":
-        rows.append([InlineKeyboardButton("⚙️ Marcar procesando", callback_data=f"set_status:{order_id}:processing")])
-        rows.append([InlineKeyboardButton("❌ Rechazar", callback_data=f"set_status:{order_id}:rejected")])
+        rows.append([InlineKeyboardButton(tr('⚙️ Marcar procesando'), callback_data=f"set_status:{order_id}:processing")])
+        rows.append([InlineKeyboardButton(tr('❌ Rechazar'), callback_data=f"set_status:{order_id}:rejected")])
     elif status == "processing":
-        rows.append([InlineKeyboardButton("✅ Marcar completado", callback_data=f"set_status:{order_id}:completed")])
+        rows.append([InlineKeyboardButton(tr('✅ Marcar completado'), callback_data=f"set_status:{order_id}:completed")])
     elif status == "rejected":
-        rows.append([InlineKeyboardButton("↩️ Volver a revisión", callback_data=f"set_status:{order_id}:pending_payment_review")])
-    rows.append([InlineKeyboardButton("⬅️ Pedidos", callback_data="admin_orders")])
+        rows.append([InlineKeyboardButton(tr('↩️ Volver a revisión'), callback_data=f"set_status:{order_id}:pending_payment_review")])
+    rows.append([InlineKeyboardButton(tr('⬅️ Pedidos'), callback_data="admin_orders")])
     return InlineKeyboardMarkup(rows)
 
 
 def describe_file(file_data: dict, index: int) -> str:
-    name = file_data.get("file_name") or ("Imagen" if file_data.get("kind") == "photo" else "Documento")
+    name = file_data.get("file_name") or (tr('Imagen') if file_data.get("kind") == "photo" else tr('Documento'))
     return f"{index}. {name}"
 
 
 def order_text(order: dict, *, admin: bool = False) -> str:
-    status = STATUS_LABELS.get(order.get("status"), order.get("status", "Sin estado"))
+    status = STATUS_LABELS.get(order.get("status"), order.get("status", tr('Sin estado')))
     text = (
-        f"🏷 <b>Pedido {esc(order.get('id'))}</b>\n\n"
-        f"Cantidad de etiquetas: <b>{order.get('quantity')}</b>\n"
-        f"Precio por etiqueta: <b>{money(float(order.get('unit_price', UNIT_PRICE)))}</b>\n"
-        f"Total: <b>{money(float(order.get('total', 0)))}</b>\n"
-        f"Estado: <b>{status}</b>"
+        tr('🏷 <b>Pedido {0}</b>\n\nCantidad de etiquetas: <b>{1}</b>\nPrecio por etiqueta: <b>{2}</b>\nTotal: <b>{3}</b>\nEstado: <b>{4}</b>', esc(order.get('id')), order.get('quantity'), money(float(order.get('unit_price', UNIT_PRICE))), money(float(order.get('total', 0))), status)
     )
     if admin:
-        username = f"@{order.get('telegram_username')}" if order.get("telegram_username") else "Sin usuario"
+        username = f"@{order.get('telegram_username')}" if order.get("telegram_username") else tr('Sin usuario')
         text += (
-            f"\n\nCliente: {esc(order.get('customer_name'))}\n"
-            f"Telegram: {esc(username)}\n"
-            f"Telegram ID: <code>{order.get('telegram_user_id')}</code>"
+            tr('\n\nCliente: {0}\nTelegram: {1}\nTelegram ID: <code>{2}</code>', esc(order.get('customer_name')), esc(username), order.get('telegram_user_id'))
         )
     return text
 
@@ -188,9 +184,7 @@ async def send_stored_file(context: ContextTypes.DEFAULT_TYPE, chat_id: int, fil
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     context.user_data.clear()
     await update.effective_message.reply_text(
-        f"Bienvenid@ a <b>{esc(STORE_NAME)}</b>.\n\n"
-        f"Cada etiqueta cuesta <b>{money(UNIT_PRICE)}</b>. Puedes enviar varias etiquetas en un solo pedido.\n\n"
-        "Envía únicamente etiquetas legítimas que te pertenezcan o que tengas autorización para procesar.",
+        tr('Bienvenid@ a <b>{0}</b>.\n\nCada etiqueta cuesta <b>{1}</b>. Puedes enviar varias etiquetas en un solo pedido.\n\nEnvía únicamente etiquetas legítimas que te pertenezcan o que tengas autorización para procesar.', esc(tr(STORE_NAME)), money(UNIT_PRICE)),
         reply_markup=main_menu(update.effective_user),
         parse_mode=ParseMode.HTML,
     )
@@ -201,7 +195,7 @@ async def home(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await query.answer()
     context.user_data.clear()
     await query.message.reply_text(
-        f"Menú de <b>{esc(STORE_NAME)}</b>",
+        tr('Menú de <b>{0}</b>', esc(tr(STORE_NAME))),
         reply_markup=main_menu(query.from_user),
         parse_mode=ParseMode.HTML,
     )
@@ -212,7 +206,7 @@ async def new_order(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await query.answer()
     context.user_data.clear()
     await query.message.reply_text(
-        f"¿Cuántas etiquetas deseas procesar?\n\nPrecio: <b>{money(UNIT_PRICE)} por etiqueta</b>.",
+        tr('¿Cuántas etiquetas deseas procesar?\n\nPrecio: <b>{0} por etiqueta</b>.', money(UNIT_PRICE)),
         reply_markup=quantity_menu(),
         parse_mode=ParseMode.HTML,
     )
@@ -225,14 +219,14 @@ async def choose_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if value == "custom":
         context.user_data.clear()
         context.user_data["mode"] = "awaiting_custom_quantity"
-        await query.message.reply_text(f"Escribe una cantidad entre 1 y {MAX_LABELS}:")
+        await query.message.reply_text(tr('Escribe una cantidad entre 1 y {0}:', MAX_LABELS))
         return
     await begin_label_upload(query.message, context, int(value))
 
 
 async def begin_label_upload(message, context: ContextTypes.DEFAULT_TYPE, quantity: int) -> None:
     if quantity < 1 or quantity > MAX_LABELS:
-        await message.reply_text(f"La cantidad debe estar entre 1 y {MAX_LABELS}.")
+        await message.reply_text(tr('La cantidad debe estar entre 1 y {0}.', MAX_LABELS))
         return
     context.user_data.clear()
     context.user_data.update({
@@ -242,9 +236,7 @@ async def begin_label_upload(message, context: ContextTypes.DEFAULT_TYPE, quanti
     })
     total = quantity * UNIT_PRICE
     await message.reply_text(
-        f"Enviarás <b>{quantity}</b> etiqueta(s).\n"
-        f"Total: <b>{money(total)}</b>\n\n"
-        "Ahora envía las etiquetas una por una. Se aceptan imágenes y archivos PDF.",
+        tr('Enviarás <b>{0}</b> etiqueta(s).\nTotal: <b>{1}</b>\n\nAhora envía las etiquetas una por una. Se aceptan imágenes y archivos PDF.', quantity, money(total)),
         reply_markup=upload_progress_keyboard(),
         parse_mode=ParseMode.HTML,
     )
@@ -255,13 +247,13 @@ async def remove_last_label(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     await query.answer()
     files = context.user_data.get("label_files") or []
     if context.user_data.get("mode") != "collecting_labels":
-        await query.message.reply_text("No hay una carga activa.")
+        await query.message.reply_text(tr('No hay una carga activa.'))
         return
     if files:
         files.pop()
     quantity = int(context.user_data.get("quantity", 0))
     await query.message.reply_text(
-        f"Etiquetas recibidas: <b>{len(files)}/{quantity}</b>.",
+        tr('Etiquetas recibidas: <b>{0}/{1}</b>.', len(files), quantity),
         reply_markup=upload_progress_keyboard(),
         parse_mode=ParseMode.HTML,
     )
@@ -271,7 +263,7 @@ async def cancel_order(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     query = update.callback_query
     await query.answer()
     context.user_data.clear()
-    await query.message.reply_text("Pedido cancelado.", reply_markup=main_menu(query.from_user))
+    await query.message.reply_text(tr('Pedido cancelado.'), reply_markup=main_menu(query.from_user))
 
 
 def extract_file(message) -> dict | None:
@@ -298,19 +290,19 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     mode = context.user_data.get("mode")
     file_data = extract_file(update.message)
     if not file_data:
-        await update.message.reply_text("Envía una imagen o un archivo PDF válido.")
+        await update.message.reply_text(tr('Envía una imagen o un archivo PDF válido.'))
         return
 
     if mode == "collecting_labels":
         files = context.user_data.setdefault("label_files", [])
         quantity = int(context.user_data.get("quantity", 0))
         if len(files) >= quantity:
-            await update.message.reply_text("Ya recibí todas las etiquetas. Ahora envía el comprobante de Binance Pay.")
+            await update.message.reply_text(tr('Ya recibí todas las etiquetas. Ahora envía el comprobante de Binance Pay.'))
             return
         files.append(file_data)
         if len(files) < quantity:
             await update.message.reply_text(
-                f"✅ Etiqueta recibida: <b>{len(files)}/{quantity}</b>.\nEnvía la siguiente.",
+                tr('✅ Etiqueta recibida: <b>{0}/{1}</b>.\nEnvía la siguiente.', len(files), quantity),
                 reply_markup=upload_progress_keyboard(),
                 parse_mode=ParseMode.HTML,
             )
@@ -319,11 +311,7 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         context.user_data["mode"] = "awaiting_receipt"
         total = quantity * UNIT_PRICE
         await update.message.reply_text(
-            f"✅ Recibí las <b>{quantity}</b> etiquetas.\n\n"
-            f"Total a pagar: <b>{money(total)}</b>\n"
-            f"Método: <b>Binance Pay</b>\n"
-            f"Pay ID: <code>{esc(BINANCE_PAY_ID)}</code>\n\n"
-            "Realiza el pago y envía una foto o archivo del comprobante.",
+            tr('✅ Recibí las <b>{0}</b> etiquetas.\n\nTotal a pagar: <b>{1}</b>\nMétodo: <b>Binance Pay</b>\nPay ID: <code>{2}</code>\n\nRealiza el pago y envía una foto o archivo del comprobante.', quantity, money(total), esc(BINANCE_PAY_ID)),
             parse_mode=ParseMode.HTML,
         )
         return
@@ -332,14 +320,14 @@ async def handle_upload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await finalize_order(update, context, file_data)
         return
 
-    await update.message.reply_text("No estoy esperando un archivo ahora. Usa /start para abrir el menú.")
+    await update.message.reply_text(tr('No estoy esperando un archivo ahora. Usa /start para abrir el menú.'))
 
 
 async def finalize_order(update: Update, context: ContextTypes.DEFAULT_TYPE, receipt: dict) -> None:
     quantity = int(context.user_data.get("quantity", 0))
     labels = context.user_data.get("label_files") or []
     if quantity < 1 or len(labels) != quantity:
-        await update.message.reply_text("La sesión está incompleta. Inicia un pedido nuevo.")
+        await update.message.reply_text(tr('La sesión está incompleta. Inicia un pedido nuevo.'))
         context.user_data.clear()
         return
 
@@ -365,33 +353,29 @@ async def finalize_order(update: Update, context: ContextTypes.DEFAULT_TYPE, rec
         order = await db(storage.create_order, order)
     except Exception:
         logger.exception("No se pudo guardar el pedido")
-        await update.message.reply_text("No pude guardar el pedido. Intenta nuevamente en unos minutos.")
+        await update.message.reply_text(tr('No pude guardar el pedido. Intenta nuevamente en unos minutos.'))
         return
 
     context.user_data.clear()
     await update.message.reply_text(
-        f"✅ Pedido recibido.\n\n"
-        f"Número: <b>{esc(order_id)}</b>\n"
-        f"Etiquetas: <b>{quantity}</b>\n"
-        f"Total: <b>{money(quantity * UNIT_PRICE)}</b>\n"
-        f"Estado: <b>{STATUS_LABELS['pending_payment_review']}</b>\n\n"
-        "Puedes revisar el estado desde el menú.",
+        tr('✅ Pedido recibido.\n\nNúmero: <b>{0}</b>\nEtiquetas: <b>{1}</b>\nTotal: <b>{2}</b>\nEstado: <b>{3}</b>\n\nPuedes revisar el estado desde el menú.', esc(order_id), quantity, money(quantity * UNIT_PRICE), STATUS_LABELS['pending_payment_review']),
         reply_markup=main_menu(update.effective_user),
         parse_mode=ParseMode.HTML,
     )
 
-    try:
-        await context.bot.send_message(
-            ADMIN_CHAT_ID,
-            order_text(order, admin=True),
-            reply_markup=admin_order_keyboard(order),
-            parse_mode=ParseMode.HTML,
-        )
-        for index, label in enumerate(labels, start=1):
-            await send_stored_file(context, ADMIN_CHAT_ID, label, f"Etiqueta {index}/{quantity} · {order_id}")
-        await send_stored_file(context, ADMIN_CHAT_ID, receipt, f"Comprobante de pago · {order_id}")
-    except TelegramError:
-        logger.exception("No se pudo notificar al administrador")
+    with use_language(await language_for(ADMIN_CHAT_ID)):
+        try:
+            await context.bot.send_message(
+                ADMIN_CHAT_ID,
+                order_text(order, admin=True),
+                reply_markup=admin_order_keyboard(order),
+                parse_mode=ParseMode.HTML,
+            )
+            for index, label in enumerate(labels, start=1):
+                await send_stored_file(context, ADMIN_CHAT_ID, label, tr('Etiqueta {0}/{1} · {2}', index, quantity, order_id))
+            await send_stored_file(context, ADMIN_CHAT_ID, receipt, tr('Comprobante de pago · {0}', order_id))
+        except TelegramError:
+            logger.exception("No se pudo notificar al administrador")
 
 
 async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -400,13 +384,13 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     if mode == "awaiting_custom_quantity":
         if not text.isdigit():
-            await update.message.reply_text("Escribe solamente un número entero.")
+            await update.message.reply_text(tr('Escribe solamente un número entero.'))
             return
         await begin_label_upload(update.message, context, int(text))
         return
 
     if mode == "awaiting_receipt":
-        await update.message.reply_text("Envía una imagen o archivo del comprobante, no texto.")
+        await update.message.reply_text(tr('Envía una imagen o archivo del comprobante, no texto.'))
         return
 
     if mode == "awaiting_ticket_message":
@@ -422,7 +406,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await user_send_ticket_reply(update, context, text)
         return
 
-    await update.message.reply_text("Usa /start para abrir el menú.", reply_markup=main_menu(update.effective_user))
+    await update.message.reply_text(tr('Usa /start para abrir el menú.'), reply_markup=main_menu(update.effective_user))
 
 
 async def my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -438,21 +422,21 @@ async def my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         orders = await db(storage.list_user_orders, user.id, 20)
     except Exception:
         logger.exception("No se pudieron consultar pedidos")
-        await message.reply_text("No pude consultar tus pedidos ahora.")
+        await message.reply_text(tr('No pude consultar tus pedidos ahora.'))
         return
     if not orders:
-        await message.reply_text("Todavía no tienes pedidos.", reply_markup=main_menu(user))
+        await message.reply_text(tr('Todavía no tienes pedidos.'), reply_markup=main_menu(user))
         return
     rows = []
     for order in orders:
-        status = STATUS_LABELS.get(order.get("status"), order.get("status", "Sin estado"))
+        status = STATUS_LABELS.get(order.get("status"), order.get("status", tr('Sin estado')))
         rows.append([InlineKeyboardButton(
             f"{order.get('id')} · {status}"[:60],
             callback_data=f"order:{order.get('id')}",
         )])
-    rows.append([InlineKeyboardButton("🏠 Menú principal", callback_data="home")])
+    rows.append([InlineKeyboardButton(tr('🏠 Menú principal'), callback_data="home")])
     await message.reply_text(
-        "📍 <b>Selecciona un pedido:</b>",
+        tr('📍 <b>Selecciona un pedido:</b>'),
         reply_markup=InlineKeyboardMarkup(rows),
         parse_mode=ParseMode.HTML,
     )
@@ -464,7 +448,7 @@ async def order_detail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     order_id = query.data.split(":", 1)[1]
     order = await db(storage.get_order, order_id)
     if not order or (not is_admin(query.from_user) and order.get("telegram_user_id") != query.from_user.id):
-        await query.message.reply_text("No encontré ese pedido.")
+        await query.message.reply_text(tr('No encontré ese pedido.'))
         return
     await query.message.reply_text(
         order_text(order, admin=is_admin(query.from_user)),
@@ -480,50 +464,50 @@ async def pedido_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     order_id = context.args[0].strip().upper()
     order = await db(storage.get_order, order_id)
     if not order or order.get("telegram_user_id") != update.effective_user.id:
-        await update.message.reply_text("No encontré ese pedido en tu cuenta.")
+        await update.message.reply_text(tr('No encontré ese pedido en tu cuenta.'))
         return
     await update.message.reply_text(order_text(order), parse_mode=ParseMode.HTML)
 
 
 async def notify_customer_status(context: ContextTypes.DEFAULT_TYPE, order: dict) -> None:
-    status = order.get("status")
-    label = STATUS_LABELS.get(status, status)
-    notice = STATUS_NOTICES.get(status, "El estado de tu pedido cambió.")
-    text = (
-        f"🏷 <b>Actualización del pedido {esc(order.get('id'))}</b>\n\n"
-        f"Estado: <b>{label}</b>\n{esc(notice)}"
-    )
-    if status == "completed":
-        text += "\n\nGracias. Tu pedido ya fue marcado como completado."
-    try:
-        await context.bot.send_message(
-            order["telegram_user_id"],
-            text,
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("📍 Ver estado", callback_data=f"order:{order.get('id')}")
-            ]]),
-            parse_mode=ParseMode.HTML,
+    with use_language(await language_for(order["telegram_user_id"])):
+        status = order.get("status")
+        label = STATUS_LABELS.get(status, status)
+        notice = STATUS_NOTICES.get(status, tr('El estado de tu pedido cambió.'))
+        text = (
+            tr('🏷 <b>Actualización del pedido {0}</b>\n\nEstado: <b>{1}</b>\n{2}', esc(order.get('id')), label, esc(notice))
         )
-    except TelegramError:
-        logger.exception("No se pudo notificar al cliente")
+        if status == "completed":
+            text += tr('\n\nGracias. Tu pedido ya fue marcado como completado.')
+        try:
+            await context.bot.send_message(
+                order["telegram_user_id"],
+                text,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(tr('📍 Ver estado'), callback_data=f"order:{order.get('id')}")
+                ]]),
+                parse_mode=ParseMode.HTML,
+            )
+        except TelegramError:
+            logger.exception("No se pudo notificar al cliente")
 
 
 async def set_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
     await query.answer()
     _, order_id, status = query.data.split(":", 2)
     if status not in STATUS_LABELS:
-        await query.message.reply_text("Estado no válido.")
+        await query.message.reply_text(tr('Estado no válido.'))
         return
     order = await db(storage.get_order, order_id)
     if not order:
-        await query.message.reply_text("Pedido no encontrado.")
+        await query.message.reply_text(tr('Pedido no encontrado.'))
         return
     if order.get("status") == status:
-        await query.answer("El pedido ya tiene ese estado.", show_alert=True)
+        await query.answer(tr('El pedido ya tiene ese estado.'), show_alert=True)
         return
     history = list(order.get("status_history") or [])
     history.append({"status": status, "created_at": now_iso()})
@@ -553,29 +537,29 @@ async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         user = update.effective_user
         message = update.effective_message
     if not is_admin(user):
-        await message.reply_text("No autorizado.")
+        await message.reply_text(tr('No autorizado.'))
         return
-    await message.reply_text("🛠 <b>Panel administrativo</b>", reply_markup=admin_menu(), parse_mode=ParseMode.HTML)
+    await message.reply_text(tr('🛠 <b>Panel administrativo</b>'), reply_markup=admin_menu(), parse_mode=ParseMode.HTML)
 
 
 async def admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
     await query.answer()
     orders = await db(storage.list_orders, 100)
     if not orders:
-        await query.message.reply_text("No hay pedidos.", reply_markup=admin_menu())
+        await query.message.reply_text(tr('No hay pedidos.'), reply_markup=admin_menu())
         return
     rows = []
     for order in orders:
-        status = STATUS_LABELS.get(order.get("status"), order.get("status", "Sin estado"))
-        label = f"{order.get('id')} · {status} · {order.get('quantity')} etiqueta(s)"
+        status = STATUS_LABELS.get(order.get("status"), order.get("status", tr('Sin estado')))
+        label = tr('{0} · {1} · {2} etiqueta(s)', order.get('id'), status, order.get('quantity'))
         rows.append([InlineKeyboardButton(label[:60], callback_data=f"order:{order.get('id')}")])
-    rows.append([InlineKeyboardButton("⬅️ Panel", callback_data="admin_panel")])
+    rows.append([InlineKeyboardButton(tr('⬅️ Panel'), callback_data="admin_panel")])
     await query.message.reply_text(
-        f"📦 <b>Pedidos: {len(orders)}</b>",
+        tr('📦 <b>Pedidos: {0}</b>', len(orders)),
         reply_markup=InlineKeyboardMarkup(rows),
         parse_mode=ParseMode.HTML,
     )
@@ -584,7 +568,7 @@ async def admin_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def admin_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
     await query.answer()
     orders = await db(storage.list_orders, 1000)
@@ -598,26 +582,24 @@ async def admin_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         labels_by_status[status] = labels_by_status.get(status, 0) + int(order.get("quantity", 0))
         money_by_status[status] = money_by_status.get(status, 0.0) + float(order.get("total", 0))
     lines = [
-        "📊 <b>Estadísticas</b>",
-        f"\nPedidos totales: <b>{len(orders)}</b>",
-        f"Etiquetas totales: <b>{sum(int(o.get('quantity', 0)) for o in orders)}</b>",
-        f"Valor total: <b>{money(sum(float(o.get('total', 0)) for o in orders))}</b>",
+        tr('📊 <b>Estadísticas</b>'),
+        tr('\nPedidos totales: <b>{0}</b>', len(orders)),
+        tr('Etiquetas totales: <b>{0}</b>', sum((int(o.get('quantity', 0)) for o in orders))),
+        tr('Valor total: <b>{0}</b>', money(sum((float(o.get('total', 0)) for o in orders)))),
     ]
     for status, label in STATUS_LABELS.items():
         lines.append(
-            f"\n{label}\nPedidos: <b>{counts.get(status, 0)}</b> · "
-            f"Etiquetas: <b>{labels_by_status.get(status, 0)}</b> · "
-            f"Total: <b>{money(money_by_status.get(status, 0))}</b>"
+            tr('\n{0}\nPedidos: <b>{1}</b> · Etiquetas: <b>{2}</b> · Total: <b>{3}</b>', label, counts.get(status, 0), labels_by_status.get(status, 0), money(money_by_status.get(status, 0)))
         )
     open_tickets = sum(1 for ticket in tickets if ticket.get("status") == "open")
-    lines.append(f"\n🎫 Tickets abiertos: <b>{open_tickets}</b> · Totales: <b>{len(tickets)}</b>")
+    lines.append(tr('\n🎫 Tickets abiertos: <b>{0}</b> · Totales: <b>{1}</b>', open_tickets, len(tickets)))
     await query.message.reply_text("\n".join(lines), reply_markup=admin_menu(), parse_mode=ParseMode.HTML)
 
 
 async def help_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
-    await query.message.reply_text("🎫 Selecciona el tipo de ayuda:", reply_markup=help_menu())
+    await query.message.reply_text(tr('🎫 Selecciona el tipo de ayuda:'), reply_markup=help_menu())
 
 
 async def ticket_category(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -626,7 +608,7 @@ async def ticket_category(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     category = query.data.split(":", 1)[1]
     context.user_data.clear()
     context.user_data.update({"mode": "awaiting_ticket_message", "ticket_category": category})
-    await query.message.reply_text(f"Escribe tu pregunta sobre <b>{esc(category)}</b>:", parse_mode=ParseMode.HTML)
+    await query.message.reply_text(tr('Escribe tu pregunta sobre <b>{0}</b>:', esc(tr(category))), parse_mode=ParseMode.HTML)
 
 
 async def create_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE, category: str, message: str) -> None:
@@ -646,42 +628,39 @@ async def create_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE, cate
     ticket = await db(storage.create_ticket, ticket)
     context.user_data.clear()
     await update.message.reply_text(
-        f"✅ Ticket abierto.\nNúmero: <b>{esc(ticket_id)}</b>\n\nRecibirás la respuesta en este chat.",
+        tr('✅ Ticket abierto.\nNúmero: <b>{0}</b>\n\nRecibirás la respuesta en este chat.', esc(ticket_id)),
         reply_markup=main_menu(update.effective_user),
         parse_mode=ParseMode.HTML,
     )
-    keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton("✍️ Responder", callback_data=f"admin_ticket_reply:{ticket_id}"),
-        InlineKeyboardButton("✅ Cerrar", callback_data=f"ticket_close:{ticket_id}"),
-    ]])
-    await context.bot.send_message(
-        ADMIN_CHAT_ID,
-        f"🎫 <b>NUEVO TICKET {esc(ticket_id)}</b>\n\n"
-        f"Categoría: {esc(category)}\n"
-        f"Cliente: {esc(ticket.get('customer_name'))}\n"
-        f"Telegram ID: <code>{ticket.get('telegram_user_id')}</code>\n\n"
-        f"<b>Mensaje:</b>\n{esc(message)}",
-        reply_markup=keyboard,
-        parse_mode=ParseMode.HTML,
-    )
+    with use_language(await language_for(ADMIN_CHAT_ID)):
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(tr('✍️ Responder'), callback_data=f"admin_ticket_reply:{ticket_id}"),
+            InlineKeyboardButton(tr('✅ Cerrar'), callback_data=f"ticket_close:{ticket_id}"),
+        ]])
+        await context.bot.send_message(
+            ADMIN_CHAT_ID,
+            tr('🎫 <b>NUEVO TICKET {0}</b>\n\nCategoría: {1}\nCliente: {2}\nTelegram ID: <code>{3}</code>\n\n<b>Mensaje:</b>\n{4}', esc(ticket_id), esc(tr(category)), esc(ticket.get('customer_name')), ticket.get('telegram_user_id'), esc(message)),
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+        )
 
 
 async def admin_tickets(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
     await query.answer()
     tickets = await db(storage.list_tickets, status="open", limit=100)
     if not tickets:
-        await query.message.reply_text("No hay tickets abiertos.", reply_markup=admin_menu())
+        await query.message.reply_text(tr('No hay tickets abiertos.'), reply_markup=admin_menu())
         return
     rows = []
     for ticket in tickets:
-        label = f"{ticket.get('id')} · {ticket.get('category')} · {ticket.get('customer_name')}"
+        label = f"{ticket.get('id')} · {tr(ticket.get('category'))} · {ticket.get('customer_name')}"
         rows.append([InlineKeyboardButton(label[:60], callback_data=f"ticket:{ticket.get('id')}")])
-    rows.append([InlineKeyboardButton("⬅️ Panel", callback_data="admin_panel")])
-    await query.message.reply_text("🎫 <b>Tickets abiertos</b>", reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
+    rows.append([InlineKeyboardButton(tr('⬅️ Panel'), callback_data="admin_panel")])
+    await query.message.reply_text(tr('🎫 <b>Tickets abiertos</b>'), reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
 
 
 async def ticket_detail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -690,30 +669,28 @@ async def ticket_detail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     ticket_id = query.data.split(":", 1)[1]
     ticket = await db(storage.get_ticket, ticket_id)
     if not ticket:
-        await query.message.reply_text("Ticket no encontrado.")
+        await query.message.reply_text(tr('Ticket no encontrado.'))
         return
     if not is_admin(query.from_user) and ticket.get("telegram_user_id") != query.from_user.id:
-        await query.message.reply_text("No autorizado.")
+        await query.message.reply_text(tr('No autorizado.'))
         return
     history = []
     for entry in ticket.get("messages") or []:
-        sender = "Cliente" if entry.get("sender") == "customer" else "Soporte"
+        sender = tr('Cliente') if entry.get("sender") == "customer" else tr('Soporte')
         history.append(f"<b>{sender}:</b> {esc(entry.get('text'))}")
     if is_admin(query.from_user):
         keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("✍️ Responder", callback_data=f"admin_ticket_reply:{ticket_id}")],
-            [InlineKeyboardButton("✅ Cerrar", callback_data=f"ticket_close:{ticket_id}")],
-            [InlineKeyboardButton("⬅️ Tickets", callback_data="admin_tickets")],
+            [InlineKeyboardButton(tr('✍️ Responder'), callback_data=f"admin_ticket_reply:{ticket_id}")],
+            [InlineKeyboardButton(tr('✅ Cerrar'), callback_data=f"ticket_close:{ticket_id}")],
+            [InlineKeyboardButton(tr('⬅️ Tickets'), callback_data="admin_tickets")],
         ])
     else:
         keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("↩️ Agregar mensaje", callback_data=f"user_ticket_reply:{ticket_id}")],
-            [InlineKeyboardButton("🏠 Menú principal", callback_data="home")],
+            [InlineKeyboardButton(tr('↩️ Agregar mensaje'), callback_data=f"user_ticket_reply:{ticket_id}")],
+            [InlineKeyboardButton(tr('🏠 Menú principal'), callback_data="home")],
         ])
     await query.message.reply_text(
-        f"🎫 <b>{esc(ticket_id)}</b>\n"
-        f"Categoría: {esc(ticket.get('category'))}\n"
-        f"Estado: {esc(ticket.get('status'))}\n\n" + "\n\n".join(history),
+        tr('🎫 <b>{0}</b>\nCategoría: {1}\nEstado: {2}\n\n', esc(ticket_id), esc(tr(ticket.get('category'))), esc(tr({'open': 'Abierto', 'closed': 'Cerrado'}.get(ticket.get('status'), ticket.get('status'))))) + "\n\n".join(history),
         reply_markup=keyboard,
         parse_mode=ParseMode.HTML,
     )
@@ -722,13 +699,13 @@ async def ticket_detail(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 async def admin_ticket_reply_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
     await query.answer()
     ticket_id = query.data.split(":", 1)[1]
     context.user_data.clear()
     context.user_data.update({"mode": "awaiting_admin_reply", "ticket_id": ticket_id})
-    await query.message.reply_text(f"Escribe tu respuesta para <b>{esc(ticket_id)}</b>:", parse_mode=ParseMode.HTML)
+    await query.message.reply_text(tr('Escribe tu respuesta para <b>{0}</b>:', esc(ticket_id)), parse_mode=ParseMode.HTML)
 
 
 async def user_ticket_reply_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -737,11 +714,11 @@ async def user_ticket_reply_start(update: Update, context: ContextTypes.DEFAULT_
     ticket_id = query.data.split(":", 1)[1]
     ticket = await db(storage.get_ticket, ticket_id)
     if not ticket or ticket.get("telegram_user_id") != query.from_user.id or ticket.get("status") != "open":
-        await query.message.reply_text("Ese ticket no está disponible.")
+        await query.message.reply_text(tr('Ese ticket no está disponible.'))
         return
     context.user_data.clear()
     context.user_data.update({"mode": "awaiting_user_reply", "ticket_id": ticket_id})
-    await query.message.reply_text("Escribe el mensaje que deseas agregar:")
+    await query.message.reply_text(tr('Escribe el mensaje que deseas agregar:'))
 
 
 async def admin_send_ticket_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
@@ -749,21 +726,22 @@ async def admin_send_ticket_reply(update: Update, context: ContextTypes.DEFAULT_
     ticket = await db(storage.get_ticket, ticket_id)
     if not ticket or ticket.get("status") != "open":
         context.user_data.clear()
-        await update.message.reply_text("Ese ticket ya no está abierto.")
+        await update.message.reply_text(tr('Ese ticket ya no está abierto.'))
         return
     messages = list(ticket.get("messages") or [])
     messages.append({"sender": "admin", "text": text, "created_at": now_iso()})
     ticket = await db(storage.update_ticket, ticket_id, {"messages": messages})
     context.user_data.clear()
-    await context.bot.send_message(
-        ticket["telegram_user_id"],
-        f"💬 <b>Soporte — {esc(ticket_id)}</b>\n\n{esc(text)}",
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("↩️ Responder", callback_data=f"user_ticket_reply:{ticket_id}")
-        ]]),
-        parse_mode=ParseMode.HTML,
-    )
-    await update.message.reply_text("✅ Respuesta enviada.", reply_markup=admin_menu())
+    with use_language(await language_for(ticket["telegram_user_id"])):
+        await context.bot.send_message(
+            ticket["telegram_user_id"],
+            tr('💬 <b>Soporte — {0}</b>\n\n{1}', esc(ticket_id), esc(text)),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(tr('↩️ Responder'), callback_data=f"user_ticket_reply:{ticket_id}")
+            ]]),
+            parse_mode=ParseMode.HTML,
+        )
+    await update.message.reply_text(tr('✅ Respuesta enviada.'), reply_markup=admin_menu())
 
 
 async def user_send_ticket_reply(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
@@ -771,44 +749,46 @@ async def user_send_ticket_reply(update: Update, context: ContextTypes.DEFAULT_T
     ticket = await db(storage.get_ticket, ticket_id)
     if not ticket or ticket.get("telegram_user_id") != update.effective_user.id or ticket.get("status") != "open":
         context.user_data.clear()
-        await update.message.reply_text("Ese ticket no está disponible.")
+        await update.message.reply_text(tr('Ese ticket no está disponible.'))
         return
     messages = list(ticket.get("messages") or [])
     messages.append({"sender": "customer", "text": text, "created_at": now_iso()})
     await db(storage.update_ticket, ticket_id, {"messages": messages})
     context.user_data.clear()
-    await context.bot.send_message(
-        ADMIN_CHAT_ID,
-        f"↩️ <b>NUEVO MENSAJE — {esc(ticket_id)}</b>\n\n{esc(text)}",
-        reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("✍️ Responder", callback_data=f"admin_ticket_reply:{ticket_id}"),
-            InlineKeyboardButton("✅ Cerrar", callback_data=f"ticket_close:{ticket_id}"),
-        ]]),
-        parse_mode=ParseMode.HTML,
-    )
-    await update.message.reply_text("✅ Mensaje enviado.", reply_markup=main_menu(update.effective_user))
+    with use_language(await language_for(ADMIN_CHAT_ID)):
+        await context.bot.send_message(
+            ADMIN_CHAT_ID,
+            tr('↩️ <b>NUEVO MENSAJE — {0}</b>\n\n{1}', esc(ticket_id), esc(text)),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(tr('✍️ Responder'), callback_data=f"admin_ticket_reply:{ticket_id}"),
+                InlineKeyboardButton(tr('✅ Cerrar'), callback_data=f"ticket_close:{ticket_id}"),
+            ]]),
+            parse_mode=ParseMode.HTML,
+        )
+    await update.message.reply_text(tr('✅ Mensaje enviado.'), reply_markup=main_menu(update.effective_user))
 
 
 async def close_ticket(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
     await query.answer()
     ticket_id = query.data.split(":", 1)[1]
     ticket = await db(storage.update_ticket, ticket_id, {"status": "closed"})
     if not ticket:
-        await query.message.reply_text("Ticket no encontrado.")
+        await query.message.reply_text(tr('Ticket no encontrado.'))
         return
-    try:
-        await context.bot.send_message(
-            ticket["telegram_user_id"],
-            f"✅ El ticket <b>{esc(ticket_id)}</b> fue cerrado.",
-            parse_mode=ParseMode.HTML,
-        )
-    except TelegramError:
-        pass
-    await query.message.reply_text(f"Ticket {ticket_id} cerrado.", reply_markup=admin_menu())
+    with use_language(await language_for(ticket["telegram_user_id"])):
+        try:
+            await context.bot.send_message(
+                ticket["telegram_user_id"],
+                tr('✅ El ticket <b>{0}</b> fue cerrado.', esc(ticket_id)),
+                parse_mode=ParseMode.HTML,
+            )
+        except TelegramError:
+            pass
+    await query.message.reply_text(tr('Ticket {0} cerrado.', ticket_id), reply_markup=admin_menu())
 
 
 async def clear_chat(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -833,7 +813,7 @@ def build_application() -> Application:
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("pedido", pedido_command))
+    app.add_handler(CommandHandler(["pedido", "order"], pedido_command))
     app.add_handler(CommandHandler("ticket", lambda u, c: help_handler(u, c)))
     app.add_handler(CommandHandler("admin", admin_panel))
     app.add_handler(CommandHandler("clear", clear_chat))
@@ -884,3 +864,4 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+

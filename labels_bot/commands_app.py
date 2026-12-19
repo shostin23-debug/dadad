@@ -1,3 +1,4 @@
+from i18n import tr, LocalizedDict, language_for, use_language
 import hashlib
 import os
 
@@ -28,13 +29,14 @@ COMMANDS_TEXT = (
 
 def patched_main_menu(user=None) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton("🏷 Procesar etiquetas", callback_data="new_order")],
-        [InlineKeyboardButton("📍 Estado de mis etiquetas", callback_data="my_orders")],
-        [InlineKeyboardButton("🎫 Ayuda y preguntas", callback_data="help_menu")],
-        [InlineKeyboardButton("📚 Comandos y ayuda", callback_data="commands_help")],
+        [InlineKeyboardButton(tr('🏷 Procesar etiquetas'), callback_data="new_order")],
+        [InlineKeyboardButton(tr('📍 Estado de mis etiquetas'), callback_data="my_orders")],
+        [InlineKeyboardButton(tr('🎫 Ayuda y preguntas'), callback_data="help_menu")],
+        [InlineKeyboardButton(tr('📚 Comandos y ayuda'), callback_data="commands_help")],
     ]
+    rows.append([InlineKeyboardButton(tr("🌐 Cambiar idioma"), callback_data="language_menu")])
     if base.is_admin(user):
-        rows.append([InlineKeyboardButton("🛠 Panel administrativo", callback_data="admin_panel")])
+        rows.append([InlineKeyboardButton(tr('🛠 Panel administrativo'), callback_data="admin_panel")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -47,13 +49,13 @@ async def commands_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         message = update.effective_message
 
     rows = [
-        [InlineKeyboardButton("🏷 Procesar etiquetas", callback_data="new_order")],
-        [InlineKeyboardButton("📍 Ver mis pedidos", callback_data="my_orders")],
-        [InlineKeyboardButton("🎫 Abrir ayuda", callback_data="help_menu")],
-        [InlineKeyboardButton("🏠 Menú principal", callback_data="home")],
+        [InlineKeyboardButton(tr('🏷 Procesar etiquetas'), callback_data="new_order")],
+        [InlineKeyboardButton(tr('📍 Ver mis pedidos'), callback_data="my_orders")],
+        [InlineKeyboardButton(tr('🎫 Abrir ayuda'), callback_data="help_menu")],
+        [InlineKeyboardButton(tr('🏠 Menú principal'), callback_data="home")],
     ]
     await message.reply_text(
-        COMMANDS_TEXT,
+        tr(COMMANDS_TEXT) + ("\n\n<code>/idioma</code> — Cambiar idioma." if tr("Cambiar idioma") == "Cambiar idioma" else ""),
         reply_markup=InlineKeyboardMarkup(rows),
         parse_mode=ParseMode.HTML,
     )
@@ -62,21 +64,16 @@ async def commands_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def configure_commands(application) -> None:
-    commands = [
-        BotCommand("start", "Abrir el menú principal"),
-        BotCommand("pedido", "Ver el estado de tus etiquetas"),
-        BotCommand("ticket", "Abrir ayuda y preguntas"),
-        BotCommand("clear", "Limpiar mensajes recientes"),
-        BotCommand("comandos", "Ver todos los comandos"),
-        BotCommand("ayuda", "Ver todos los comandos"),
-    ]
-    await application.bot.set_my_commands(commands)
+    from i18n import command_list
+    await application.bot.set_my_commands(command_list("es"))
+    await application.bot.set_my_commands(command_list("en"), language_code="en")
+    await application.bot.set_my_commands(command_list("es"), language_code="es")
 
 
 def build_application():
     base.main_menu = patched_main_menu
     app = fixed_app.build_application()
-    app.add_handler(CommandHandler("comandos", commands_help), group=-2)
+    app.add_handler(CommandHandler(["comandos", "commands"], commands_help), group=-2)
     app.add_handler(CommandHandler("ayuda", commands_help), group=-2)
     app.add_handler(CommandHandler("help", commands_help), group=-2)
     app.add_handler(
@@ -105,3 +102,4 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+

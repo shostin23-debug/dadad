@@ -1,4 +1,5 @@
 """Private announcement delivery reports and recipient identity lookup."""
+from i18n import tr, LocalizedDict, language_for, use_language
 
 import logging
 from collections import OrderedDict
@@ -13,11 +14,11 @@ PAGE_SIZE = 12
 CACHE = OrderedDict()
 logger = logging.getLogger("labels_bot.announcement_reports")
 
-TITLES = {
+TITLES = LocalizedDict({
     "sent": "✅ Entregados",
     "failed": "❌ No entregados / sin confirmar",
     "skipped": "⏭ Omitidos",
-}
+})
 
 
 def identity_from(user):
@@ -133,13 +134,9 @@ def counts(report):
 
 def summary_text(report):
     totals = counts(report)
-    header = "📢 Envío de anuncio finalizado" if report.get("complete") else "⚠️ Informe de envío incompleto"
+    header = tr('📢 Envío de anuncio finalizado') if report.get("complete") else tr('⚠️ Informe de envío incompleto')
     return (
-        f"{header}\n\n"
-        f"✅ Entregados: {totals['sent']}\n"
-        f"❌ No entregados / sin confirmar: {totals['failed']}\n"
-        f"⏭ Omitidos: {totals['skipped']}\n\n"
-        "Entregado significa que Telegram aceptó el mensaje; no confirma su lectura."
+        tr('{0}\n\n✅ Entregados: {1}\n❌ No entregados / sin confirmar: {2}\n⏭ Omitidos: {3}\n\nEntregado significa que Telegram aceptó el mensaje; no confirma su lectura.', header, totals['sent'], totals['failed'], totals['skipped'])
     )
 
 
@@ -162,10 +159,10 @@ def entry_line(row, index):
     uid = row["user_id"]
     username = str(row.get("username") or "").strip().lstrip("@").replace("\n", " ")[:100]
     name = str(row.get("name") or "").strip().replace("\n", " ")[:150]
-    person = f"@{username}" if username else (name or "Usuario sin nombre registrado")
+    person = f"@{username}" if username else (name or tr('Usuario sin nombre registrado'))
     detail = f"{index}. {person} · ID: {uid}"
     if row.get("reason"):
-        detail += f"\n   Motivo: {row['reason']}"
+        detail += tr('\n   Motivo: {0}', tr(row['reason']))
     return detail
 
 
@@ -177,20 +174,21 @@ def report_page(report, status, page):
     if not 0 <= page < page_count:
         raise ValueError("Invalid report page")
     start = page * PAGE_SIZE
-    lines = [f"{TITLES[status]} ({len(entries)})", f"Página {page + 1}/{page_count}", ""]
+    lines = [f"{TITLES[status]} ({len(entries)})", tr('Página {0}/{1}', page + 1, page_count), ""]
     lines.extend(entry_line(row, start + index + 1) for index, row in enumerate(entries[start:start + PAGE_SIZE]))
     if not entries:
-        lines.append("No hay usuarios en esta lista.")
+        lines.append(tr('No hay usuarios en esta lista.'))
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton("⬅️ Anterior", callback_data=callback(report["id"], status, page - 1)))
+        nav.append(InlineKeyboardButton(tr('⬅️ Anterior'), callback_data=callback(report["id"], status, page - 1)))
     if page + 1 < page_count:
-        nav.append(InlineKeyboardButton("Siguiente ➡️", callback_data=callback(report["id"], status, page + 1)))
+        nav.append(InlineKeyboardButton(tr('Siguiente ➡️'), callback_data=callback(report["id"], status, page + 1)))
     rows = [nav] if nav else []
     totals = counts(report)
     rows += [
         [InlineKeyboardButton(f"{title} ({totals[key]})", callback_data=callback(report["id"], key))]
         for key, title in TITLES.items() if key != status
     ]
-    rows.append([InlineKeyboardButton("⬅️ Panel", callback_data="admin_panel")])
+    rows.append([InlineKeyboardButton(tr('⬅️ Panel'), callback_data="admin_panel")])
     return "\n".join(lines), InlineKeyboardMarkup(rows)
+

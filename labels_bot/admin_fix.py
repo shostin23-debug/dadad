@@ -1,3 +1,4 @@
+from i18n import tr, LocalizedDict, language_for, use_language
 import hashlib
 import html
 import os
@@ -22,7 +23,7 @@ def patched_is_admin(user) -> bool:
 async def patched_begin_label_upload(message, context: ContextTypes.DEFAULT_TYPE, quantity: int) -> None:
     """Require the customer to confirm their real Telegram username first."""
     if quantity < 1 or quantity > core.MAX_LABELS:
-        await message.reply_text(f"La cantidad debe estar entre 1 y {core.MAX_LABELS}.")
+        await message.reply_text(tr('La cantidad debe estar entre 1 y {0}.', core.MAX_LABELS))
         return
 
     context.user_data.clear()
@@ -31,9 +32,7 @@ async def patched_begin_label_upload(message, context: ContextTypes.DEFAULT_TYPE
         "quantity": quantity,
     })
     await message.reply_text(
-        "Antes de enviar tus etiquetas, escribe tu usuario de Telegram incluyendo la @.\n\n"
-        "Ejemplo: <code>@tuusuario</code>\n\n"
-        "El usuario debe coincidir con la cuenta desde la que estás haciendo el pedido.",
+        tr('Antes de enviar tus etiquetas, escribe tu usuario de Telegram incluyendo la @.\n\nEjemplo: <code>@tuusuario</code>\n\nEl usuario debe coincidir con la cuenta desde la que estás haciendo el pedido.'),
         parse_mode=ParseMode.HTML,
     )
 
@@ -47,7 +46,7 @@ async def patched_text_handler(update: Update, context: ContextTypes.DEFAULT_TYP
     typed_username = (update.message.text or "").strip()
     if not re.fullmatch(r"@[A-Za-z0-9_]{5,32}", typed_username):
         await update.message.reply_text(
-            "Escribe un usuario válido incluyendo la @.\nEjemplo: <code>@tuusuario</code>",
+            tr('Escribe un usuario válido incluyendo la @.\nEjemplo: <code>@tuusuario</code>'),
             parse_mode=ParseMode.HTML,
         )
         return
@@ -55,22 +54,20 @@ async def patched_text_handler(update: Update, context: ContextTypes.DEFAULT_TYP
     account_username = update.effective_user.username
     if not account_username:
         await update.message.reply_text(
-            "Tu cuenta de Telegram todavía no tiene un nombre de usuario.\n\n"
-            "Créalo en Ajustes de Telegram y luego vuelve a iniciar el pedido con /start."
+            tr('Tu cuenta de Telegram todavía no tiene un nombre de usuario.\n\nCréalo en Ajustes de Telegram y luego vuelve a iniciar el pedido con /start.')
         )
         return
 
     if typed_username[1:].lower() != account_username.lower():
         await update.message.reply_text(
-            f"Ese usuario no coincide con esta cuenta. Escribe exactamente: "
-            f"<code>@{html.escape(account_username)}</code>",
+            tr('Ese usuario no coincide con esta cuenta. Escribe exactamente: <code>@{0}</code>', html.escape(account_username)),
             parse_mode=ParseMode.HTML,
         )
         return
 
     quantity = int(context.user_data.get("quantity", 0))
     await update.message.reply_text(
-        f"✅ Usuario confirmado: <b>@{html.escape(account_username)}</b>",
+        tr('✅ Usuario confirmado: <b>@{0}</b>', html.escape(account_username)),
         parse_mode=ParseMode.HTML,
     )
     await ORIGINAL_BEGIN_LABEL_UPLOAD(update.message, context, quantity)
@@ -83,11 +80,11 @@ def patched_admin_order_keyboard(order: dict) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton(
-                f"🏷 Ver etiquetas ({len(order.get('label_files') or [])})",
+                tr('🏷 Ver etiquetas ({0})', len(order.get('label_files') or [])),
                 callback_data=f"admin_labels:{order_id}",
             ),
             InlineKeyboardButton(
-                "🧾 Ver comprobante",
+                tr('🧾 Ver comprobante'),
                 callback_data=f"admin_receipt:{order_id}",
             ),
         ]
@@ -95,60 +92,59 @@ def patched_admin_order_keyboard(order: dict) -> InlineKeyboardMarkup:
 
     if status == "pending_payment_review":
         rows.append([
-            InlineKeyboardButton("✅ Aprobar pago", callback_data=f"set_status:{order_id}:approved"),
-            InlineKeyboardButton("❌ Rechazar", callback_data=f"set_status:{order_id}:rejected"),
+            InlineKeyboardButton(tr('✅ Aprobar pago'), callback_data=f"set_status:{order_id}:approved"),
+            InlineKeyboardButton(tr('❌ Rechazar'), callback_data=f"set_status:{order_id}:rejected"),
         ])
     elif status == "approved":
         rows.append([
-            InlineKeyboardButton("⚙️ Marcar procesando", callback_data=f"set_status:{order_id}:processing")
+            InlineKeyboardButton(tr('⚙️ Marcar procesando'), callback_data=f"set_status:{order_id}:processing")
         ])
         rows.append([
-            InlineKeyboardButton("❌ Rechazar", callback_data=f"set_status:{order_id}:rejected")
+            InlineKeyboardButton(tr('❌ Rechazar'), callback_data=f"set_status:{order_id}:rejected")
         ])
     elif status == "processing":
         rows.append([
-            InlineKeyboardButton("✅ Marcar procesado", callback_data=f"set_status:{order_id}:completed")
+            InlineKeyboardButton(tr('✅ Marcar procesado'), callback_data=f"set_status:{order_id}:completed")
         ])
     elif status == "rejected":
         rows.append([
             InlineKeyboardButton(
-                "↩️ Volver a revisión",
+                tr('↩️ Volver a revisión'),
                 callback_data=f"set_status:{order_id}:pending_payment_review",
             )
         ])
 
-    rows.append([InlineKeyboardButton("⬅️ Pedidos", callback_data="admin_orders")])
+    rows.append([InlineKeyboardButton(tr('⬅️ Pedidos'), callback_data="admin_orders")])
     return InlineKeyboardMarkup(rows)
 
 
 async def patched_notify_customer_status(context: ContextTypes.DEFAULT_TYPE, order: dict) -> None:
-    status = order.get("status")
-    label = core.STATUS_LABELS.get(status, status)
-    notice = core.STATUS_NOTICES.get(status, "El estado de tu pedido cambió.")
-    text = (
-        f"🏷 <b>Actualización del pedido {core.esc(order.get('id'))}</b>\n\n"
-        f"Estado: <b>{label}</b>\n{core.esc(notice)}"
-    )
-    if status == "completed":
-        text += "\n\nGracias. Tus etiquetas ya fueron procesadas."
-    try:
-        await context.bot.send_message(
-            order["telegram_user_id"],
-            text,
-            reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("📍 Ver estado", callback_data=f"order:{order.get('id')}")
-            ]]),
-            parse_mode=ParseMode.HTML,
+    with use_language(await language_for(order["telegram_user_id"])):
+        status = order.get("status")
+        label = core.STATUS_LABELS.get(status, status)
+        notice = core.STATUS_NOTICES.get(status, tr('El estado de tu pedido cambió.'))
+        text = (
+            tr('🏷 <b>Actualización del pedido {0}</b>\n\nEstado: <b>{1}</b>\n{2}', core.esc(order.get('id')), label, core.esc(notice))
         )
-    except TelegramError:
-        core.logger.exception("No se pudo notificar al cliente")
+        if status == "completed":
+            text += tr('\n\nGracias. Tus etiquetas ya fueron procesadas.')
+        try:
+            await context.bot.send_message(
+                order["telegram_user_id"],
+                text,
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton(tr('📍 Ver estado'), callback_data=f"order:{order.get('id')}")
+                ]]),
+                parse_mode=ParseMode.HTML,
+            )
+        except TelegramError:
+            core.logger.exception("No se pudo notificar al cliente")
 
 
 async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     await update.effective_message.reply_text(
-        f"Tu Telegram ID es: <code>{user.id}</code>\n"
-        f"Tu usuario es: @{html.escape(user.username or 'sin_usuario')}",
+        tr('Tu Telegram ID es: <code>{0}</code>\nTu usuario es: @{1}', user.id, html.escape(user.username or tr('sin_usuario'))),
         parse_mode=ParseMode.HTML,
     )
 
@@ -156,19 +152,19 @@ async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def show_order_labels(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not patched_is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
 
     await query.answer()
     order_id = query.data.split(":", 1)[1]
     order = await core.db(core.storage.get_order, order_id)
     if not order:
-        await query.message.reply_text("Pedido no encontrado.")
+        await query.message.reply_text(tr('Pedido no encontrado.'))
         return
 
     labels = order.get("label_files") or []
     if not labels:
-        await query.message.reply_text(f"El pedido {order_id} no tiene etiquetas guardadas.")
+        await query.message.reply_text(tr('El pedido {0} no tiene etiquetas guardadas.', order_id))
         return
 
     sent = 0
@@ -178,16 +174,16 @@ async def show_order_labels(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 context,
                 query.message.chat_id,
                 file_data,
-                f"Etiqueta {index}/{len(labels)} · {order_id}",
+                tr('Etiqueta {0}/{1} · {2}', index, len(labels), order_id),
             )
             sent += 1
         except (TelegramError, KeyError, TypeError):
             await query.message.reply_text(
-                f"⚠️ No pude abrir la etiqueta {index} del pedido {order_id}."
+                tr('⚠️ No pude abrir la etiqueta {0} del pedido {1}.', index, order_id)
             )
 
     await query.message.reply_text(
-        f"✅ Se mostraron {sent} de {len(labels)} etiqueta(s) del pedido {order_id}.",
+        tr('✅ Se mostraron {0} de {1} etiqueta(s) del pedido {2}.', sent, len(labels), order_id),
         reply_markup=patched_admin_order_keyboard(order),
     )
 
@@ -195,19 +191,19 @@ async def show_order_labels(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 async def show_order_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not patched_is_admin(query.from_user):
-        await query.answer("No autorizado.", show_alert=True)
+        await query.answer(tr('No autorizado.'), show_alert=True)
         return
 
     await query.answer()
     order_id = query.data.split(":", 1)[1]
     order = await core.db(core.storage.get_order, order_id)
     if not order:
-        await query.message.reply_text("Pedido no encontrado.")
+        await query.message.reply_text(tr('Pedido no encontrado.'))
         return
 
     receipt = order.get("receipt_file") or {}
     if not receipt.get("file_id"):
-        await query.message.reply_text(f"El pedido {order_id} no tiene comprobante guardado.")
+        await query.message.reply_text(tr('El pedido {0} no tiene comprobante guardado.', order_id))
         return
 
     try:
@@ -215,16 +211,16 @@ async def show_order_receipt(update: Update, context: ContextTypes.DEFAULT_TYPE)
             context,
             query.message.chat_id,
             receipt,
-            f"Comprobante de pago · {order_id}",
+            tr('Comprobante de pago · {0}', order_id),
         )
     except (TelegramError, KeyError, TypeError):
         await query.message.reply_text(
-            f"⚠️ No pude abrir el comprobante del pedido {order_id}."
+            tr('⚠️ No pude abrir el comprobante del pedido {0}.', order_id)
         )
         return
 
     await query.message.reply_text(
-        f"✅ Comprobante mostrado para el pedido {order_id}.",
+        tr('✅ Comprobante mostrado para el pedido {0}.', order_id),
         reply_markup=patched_admin_order_keyboard(order),
     )
 
@@ -269,3 +265,4 @@ def run() -> None:
 
 if __name__ == "__main__":
     run()
+
